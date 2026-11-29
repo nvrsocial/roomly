@@ -7,9 +7,10 @@ import pluginExport from 'grapesjs-plugin-export';
 // properties that use var() (e.g. `background: var(--c-primary)` silently disappears).
 import parserPostCss from 'grapesjs-parser-postcss';
 import { createPage, loadPage, updatePage, type PageData } from './api';
-import { editHtml, screenshotToPage, type PagePart, type Progress } from './ai';
+import { describeReference, editHtml, type PagePart, type Progress } from './ai';
 import { buildSite } from './pipeline';
 import { factsForEdit, verifyEdit } from './verify';
+import { buildHtmlDocument, downloadHtml } from './export';
 import { addRoomlyBlocks, STARTER_PAGE } from './blocks';
 import './style.css';
 
@@ -44,7 +45,7 @@ function showToast(text: string) {
   toastTimer = window.setTimeout(() => el.remove(), 7000);
 }
 
-const busyButtons = ['wb-ai-btn', 'wb-build-btn', 'wb-shot-btn', 'wb-save'].map((id) => $<HTMLButtonElement>(id));
+const busyButtons = ['wb-ai-btn', 'wb-build-btn', 'wb-export', 'wb-save'].map((id) => $<HTMLButtonElement>(id));
 let tick: number | undefined;
 /** withOverlay: show a blocking progress overlay with a timer (AI calls take 10–30 s). */
 function setBusy(busy: boolean, withOverlay = false) {
@@ -74,7 +75,7 @@ const editor = grapesjs.init({
   plugins: [parserPostCss, blocksBasic, presetWebpage, pluginExport],
 });
 addRoomlyBlocks(editor);
-if (import.meta.env.DEV) (window as any).editor = editor; // handy for debugging in the console
+if (import.meta.env.DEV) Object.assign(window as any, { editor, buildHtmlDocument }); // debugging in the console
 
 function snapshot(): PageData {
   return { projectData: editor.getProjectData(), html: editor.getHtml(), css: editor.getCss() ?? '' };
@@ -121,6 +122,10 @@ async function save() {
   }
 }
 $('wb-save').addEventListener('click', save);
+$('wb-export').addEventListener('click', () => {
+  const { name, bytes } = downloadHtml(editor);
+  setStatus(`Exported ${name} (${Math.max(1, Math.round(bytes / 1024))} KB)`);
+});
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();
@@ -131,9 +136,85 @@ document.addEventListener('keydown', (e) => {
 // ---------- AI: edit the selected block or the whole page ----------
 const promptInput = $<HTMLInputElement>('wb-prompt');
 
+// ---------- screenshots attached to the prompt (Ctrl+V into the field, several allowed) ----------
+// They are visual references for Edit and Build site: glm describes each one, deepseek gets the descriptions.
+const MAX_SHOTS = 5;
+const shotsBox = $('wb-shots');
+interface Shot {
+  blob: Blob;
+  thumb: string; // object URL for the chip
+  note: Promise<string>; // glm description, started right after pasting
+}
+let shots: Shot[] = [];
+
+function renderShots() {
+  shotsBox.replaceChildren(
+    ...shots.map((s, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'wb-shot-chip';
+      chip.title = `Screenshot ${i + 1} — visual reference for Edit / Build site`;
+      const img = document.createElement('img');
+      img.src = s.thumb;
+      img.alt = `Attached screenshot ${i + 1}`;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', `Remove screenshot ${i + 1}`);
+      remove.addEventListener('click', () => removeShot(s));
+      chip.append(img, remove);
+      return chip;
+    }),
+  );
+  shotsBox.hidden = !shots.length;
+}
+
+function addShot(blob: Blob) {
+  if (shots.length >= MAX_SHOTS) {
+    showToast(`Up to ${MAX_SHOTS} screenshots — remove one first`);
+    return;
+  }
+  const note = downscale(blob, 1600).then(describeReference);
+  note.catch(() => undefined); // errors are reported when the note is used
+  shots.push({ blob, thumb: URL.createObjectURL(blob), note });
+  renderShots();
+}
+
+function removeShot(shot: Shot) {
+  URL.revokeObjectURL(shot.thumb);
+  shots = shots.filter((s) => s !== shot);
+  renderShots();
+}
+
+function clearShots() {
+  shots.forEach((s) => URL.revokeObjectURL(s.thumb));
+  shots = [];
+  renderShots();
+}
+
+promptInput.addEventListener('paste', (e) => {
+  const files = Array.from(e.clipboardData?.items ?? [])
+    .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+    .map((it) => it.getAsFile())
+    .filter((f): f is File => !!f);
+  if (!files.length) return; // plain text pastes into the field as usual
+  e.preventDefault();
+  files.forEach(addShot);
+  setStatus(`${shots.length} screenshot${shots.length > 1 ? 's' : ''} attached as reference`);
+});
+
+/** glm descriptions of all attached screenshots, numbered; '' when nothing is attached. */
+async function referenceNote(): Promise<string> {
+  if (!shots.length) return '';
+  setStatus(`Reading ${shots.length} attached screenshot${shots.length > 1 ? 's' : ''} (glm)…`);
+  const notes = await Promise.all(shots.map((s) => s.note.catch(() => '')));
+  const ok = notes.map((n, i) => (n ? `Screenshot ${i + 1}:\n${n}` : '')).filter(Boolean);
+  if (!ok.length) throw new Error('could not read the attached screenshots');
+  return ok.join('\n\n');
+}
+
 // ---------- AI: build a whole new site (research -> plan -> sections -> photos -> visual review) ----------
 $('wb-build-btn').addEventListener('click', async () => {
-  const prompt = promptInput.value.trim();
+  const prompt = promptInput.value.trim() || (shots.length ? 'a landing page that looks like the attached screenshots' : '');
   if (!prompt) {
     showToast('Describe the site first, e.g. "landing page for Slush 2026 in Helsinki"');
     return promptInput.focus();
@@ -142,6 +223,7 @@ $('wb-build-btn').addEventListener('click', async () => {
   editor.select(undefined);
   const stream = startPageStream();
   try {
+    const reference = await referenceNote();
     const result = await buildSite(
       prompt,
       (s) => setStatus(s),
@@ -149,7 +231,9 @@ $('wb-build-btn').addEventListener('click', async () => {
         useCanvasFonts(draft.fontsUrl);
         stream.preview(draft); // show each draft while review rounds continue
       },
+      reference,
     );
+    clearShots();
     useCanvasFonts(result.fontsUrl);
     stream.finish(result);
     promptInput.value = '';
@@ -174,7 +258,7 @@ function useCanvasFonts(url: string) {
 
 $('wb-ai').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const prompt = promptInput.value.trim();
+  const prompt = promptInput.value.trim() || (shots.length ? 'make it look like the attached screenshots' : '');
   if (!prompt) {
     showToast('Type what the AI should do first, e.g. "make the hero background blue"');
     return promptInput.focus();
@@ -189,9 +273,13 @@ $('wb-ai').addEventListener('submit', async (e) => {
     setStatus('Checking whether web facts are needed…');
     const pageText = editor.Canvas.getDocument()?.body.innerText ?? '';
     const facts = await factsForEdit(prompt, pageText, (s) => setStatus(s));
-    const request = facts
+    const reference = await referenceNote();
+    let request = facts
       ? `${prompt}\n\nFacts found on the web (use these, do not invent other facts):\n${facts}`
       : prompt;
+    if (reference) {
+      request += `\n\nThe user attached screenshot(s) as visual reference (described by a vision model, numbered). Follow them where the request refers to them:\n${reference}`;
+    }
 
     let verdictNote = '';
     if (isBlock) {
@@ -228,6 +316,7 @@ $('wb-ai').addEventListener('submit', async (e) => {
       }
     }
     promptInput.value = '';
+    clearShots();
     setStatus(verdictNote || 'Done');
   } catch (err) {
     setStatus(`AI: ${(err as Error).message}`, true);
@@ -399,34 +488,6 @@ function startPageStream() {
     },
   };
 }
-
-// ---------- AI: screenshot / mockup -> page ----------
-const shotInput = $<HTMLInputElement>('wb-shot');
-$('wb-shot-btn').addEventListener('click', () => shotInput.click());
-
-shotInput.addEventListener('change', async () => {
-  const file = shotInput.files?.[0];
-  shotInput.value = '';
-  if (!file) return;
-  setBusy(true, true);
-  try {
-    const dataUrl = await downscale(file, 1600);
-    const stream = startPageStream();
-    try {
-      const html = await screenshotToPage(dataUrl, promptInput.value.trim(), (s) => setStatus(s), stream.onProgress);
-      stream.finish({ html, css: '' }); // a new page: its <style> is part of the markup
-    } catch (err) {
-      stream.abort();
-      throw err;
-    }
-    promptInput.value = '';
-    setStatus('Page generated from screenshot');
-  } catch (err) {
-    setStatus(`AI: ${(err as Error).message}`, true);
-  } finally {
-    setBusy(false);
-  }
-});
 
 /** Downscales an image to maxSide px and returns a JPEG data URL — fewer tokens, faster request. */
 function downscale(file: File | Blob, maxSide: number, mime = 'image/jpeg'): Promise<string> {

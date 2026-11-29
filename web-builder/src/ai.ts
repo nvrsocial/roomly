@@ -313,6 +313,29 @@ async function finalizePhotos(result: PagePart, input: string, onProgress?: (p: 
 }
 
 /** glm checks that a found photo is a real photograph of what was asked for. */
+/**
+ * A screenshot the user pasted into the prompt field, described by glm so deepseek can use it
+ * as a visual reference (deepseek cannot see images).
+ */
+export async function describeReference(imageDataUrl: string): Promise<string> {
+  const text = await chat(VISION_MODEL, [
+    {
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text: `The user attached this screenshot as a visual reference for a web page.
+Describe it for a front-end developer: sections/elements from top to bottom, layout (columns, grids, alignment),
+colors (hex), typography (style, weight, relative sizes), backgrounds, buttons, spacing and overall mood,
+and all visible texts verbatim. Be concrete. Do not write code.`,
+        },
+        { type: 'image_url', image_url: { url: imageDataUrl } },
+      ],
+    },
+  ]);
+  return text.trim();
+}
+
 export async function photoMatches(url: string, query: string): Promise<boolean> {
   const answer = await chat(VISION_MODEL, [
     {
@@ -329,44 +352,4 @@ Reply with exactly one word: yes or no.`,
     },
   ]);
   return /^\W*yes\b/i.test(answer.trim());
-}
-
-/** Screenshot/mockup -> description (glm vision) -> HTML (deepseek). */
-export async function screenshotToPage(
-  imageDataUrl: string,
-  extra: string,
-  onStep?: (s: string) => void,
-  onProgress?: (p: Progress) => void,
-): Promise<string> {
-  onStep?.('Analyzing screenshot…');
-  const description = await chat(VISION_MODEL, [
-    {
-      role: 'user',
-      content: [
-        {
-          type: 'text',
-          text: `Describe this web page in detail for a front-end developer: sections from top to bottom, layout (columns, grids),
-colors (hex), fonts and heading sizes, backgrounds (photo/gradient/color), buttons, and all visible texts verbatim.
-Do not write code.`,
-        },
-        { type: 'image_url', image_url: { url: imageDataUrl } },
-      ],
-    },
-  ]);
-  onStep?.('Generating page…');
-  const out = await chatStream(
-    EDIT_MODEL,
-    [
-      { role: 'system', content: HTML_RULES },
-      {
-        role: 'user',
-        content: `Build a page as close as possible to this description:\n\n${description}${
-          extra ? `\n\nAdditionally: ${extra}` : ''
-        }`,
-      },
-    ],
-    onProgress,
-  );
-  const page = await finalizePhotos(splitHtmlCss(cleanHtml(out)), '', onProgress);
-  return `${page.css ? `<style>${page.css}</style>` : ''}${page.html}`;
 }

@@ -49,7 +49,14 @@ export interface Plan {
   title: string;
   tokens: Tokens;
   sections: SectionPlan[];
+  reference?: string; // glm description of a screenshot the user attached (not produced by the model)
 }
+
+const referenceBlock = (r?: string) =>
+  r
+    ? `\n\nVisual reference: the user attached screenshot(s) (described by a vision model, numbered). Match their layout, mood,
+colors and typography closely unless the request says otherwise:\n${r}`
+    : '';
 
 export interface SectionCode {
   id: string;
@@ -138,18 +145,22 @@ Answer ONLY with JSON:
  "fonts":{"heading":"","body":""},"radius":"12px","maxWidth":"1160px","sectionPadding":"96px"},
  "sections":[{"id":"hero","type":"hero","goal":"","layout":"","copy":{},"images":[]}]}`;
 
-export async function plan(prompt: string, brief: Brief, stage: Stage): Promise<Plan> {
+export async function plan(prompt: string, brief: Brief, stage: Stage, reference?: string): Promise<Plan> {
   stage('Planning the site…');
   const p = await chatJson<Plan>(
     MODELS.text,
     [
       { role: 'system', content: PLAN_SYSTEM },
-      { role: 'user', content: `Request: "${prompt}"\n\nResearch brief:\n${JSON.stringify(brief, null, 1)}` },
+      {
+        role: 'user',
+        content: `Request: "${prompt}"\n\nResearch brief:\n${JSON.stringify(brief, null, 1)}${referenceBlock(reference)}`,
+      },
     ],
     { effort: 'max', temperature: 0.5 },
   );
   if (!p.sections?.length || !p.tokens?.colors) throw new Error('plan is incomplete');
   p.sections = p.sections.map((s, i) => ({ ...s, id: slug(s.id || s.type || `s${i}`) }));
+  p.reference = reference || undefined;
   return p;
 }
 
@@ -212,7 +223,7 @@ Write the section "${s.id}" (type ${s.type}).
 Goal: ${s.goal}
 Layout idea: ${s.layout}
 Copy (use exactly): ${JSON.stringify(s.copy)}
-Photo queries to use: ${JSON.stringify(s.images)}${variantHint}`,
+Photo queries to use: ${JSON.stringify(s.images)}${variantHint}${referenceBlock(p.reference)}`,
     },
   ];
 }
@@ -385,12 +396,13 @@ export async function buildSite(
   prompt: string,
   stage: Stage,
   onDraft?: (draft: { html: string; css: string; fontsUrl: string }) => void,
+  reference?: string,
 ): Promise<BuildResult> {
   const brief = await research(prompt, stage).catch((): Brief => ({
     // research is best-effort: the site can still be built without it
     subject: prompt, kind: 'event', isRealEntity: false, facts: [], audience: '', tone: '', typicalSections: [], references: [],
   }));
-  const p = await plan(prompt, brief, stage);
+  const p = await plan(prompt, brief, stage, reference);
   const fonts = fontsUrl(p.tokens);
 
   let sections = await writeSections(p, prompt, stage);
