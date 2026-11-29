@@ -30,7 +30,8 @@ export async function chatStream(
   const res = await aiFetch('/ai/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, temperature: 0.4, stream: true, ...extra }),
+    // low temperature: an edit copies most of the page character for character
+    body: JSON.stringify({ model, messages, temperature: 0.2, stream: true, ...extra }),
   });
   if (!res.ok || !res.body) {
     const body = await res.text().catch(() => '');
@@ -197,7 +198,8 @@ INPUT
 
 HARD RULES — everything not covered by the request must stay EXACTLY as it is
 1. Change only what the request explicitly asks for. Keep every other text, element, attribute,
-   link, image URL, class, id, element order and CSS property identical, character for character.
+   link, image URL, class, id and CSS property identical, character for character. Keep the element
+   order too, unless the request asks to move, swap or reorder elements: then reorder exactly those.
 2. Never rename, remove or regenerate existing id attributes. Never change existing CSS selectors.
 3. Do not reword, translate, shorten or "polish" texts you were not asked to change.
 4. Do not add sections, elements, icons, animations, shadows or effects you were not asked for.
@@ -284,7 +286,7 @@ export async function editHtml(
             `Request: "${prompt}"`,
             isBlock
               ? 'You are editing ONE selected block of the page. Return that block as a single root element with the same root id.'
-              : 'You are editing the WHOLE page. Return all of its elements, in the same order.',
+              : 'You are editing the WHOLE page. Return all of its elements (in the same order unless the request reorders them).',
             `HTML:\n${html}`,
             `CSS:\n${css || '(none)'}`,
             imageInfo ? `${IMAGES_INTRO}\n${imageInfo}` : '',
@@ -300,6 +302,7 @@ export async function editHtml(
     messages,
     onProgress &&
       ((p) => onProgress(p.phase === 'writing' ? { ...p, partialHtml: stash.restore(p.partialHtml) } : p)),
+    'low', // explicit: the gateway default may think long before copying the page
   );
   const result = splitHtmlCss(stash.restore(cleanHtml(out)));
   if (!result.html) throw new Error('model returned no HTML');

@@ -2,11 +2,14 @@
 // Ported from web-builder/src/main.ts. The React view (SiteBuilderView.tsx) owns the buttons,
 // status line and overlay and talks to this module through SiteEditorUi.
 //
-// AI flow per request (same as the Web Builder):
-//   1. deepseek decides whether the request needs real facts and looks them up (web_search/read_url)
-//   2. glm describes the screenshots pasted into the prompt (visual references)
-//   3. deepseek makes the smallest edit of the selected block, or of the whole page
-//   4. glm compares before/after screenshots; if the request is not visible, one retry with its notes
+// AI flow per request:
+//   1. glm describes the screenshots pasted into the prompt (visual references)
+//   2. deepseek reads a short map of the tab and answers with OPERATIONS (ops.ts: move, swap, text,
+//      style, attr, insert, replace…); the editor applies them, so the page is not rewritten
+//   3. only if it asks: web facts (web_search/read_url), then it plans again
+//   4. only for new markup (insert/replace): glm compares before/after screenshots, one re-plan
+//   Fallback when deepseek answers "rewrite" (a redesign): the old flow, the block / whole tab is
+//   written again as HTML and checked by glm.
 
 import grapesjs, { type Component, type Editor } from 'grapesjs';
 import 'grapesjs/dist/css/grapes.min.css';
@@ -17,6 +20,7 @@ import parserPostCss from 'grapesjs-parser-postcss';
 import { describeReference, editHtml, type PagePart, type Progress } from './ai';
 import { factsForEdit, verifyEdit } from './verify';
 import { isStopped, setRunSignal, StoppedError } from './llm';
+import { applyOps, needsVisualCheck, pageMap, planOps, resolveOpPhotos, type ApplyReport, type Op, type PageMap, type Plan } from './ops';
 import { mountSlot, unmountSlot } from './slotPreview';
 import { SLOT_NAMES, slotHtml } from './standardPage';
 // the participant app's own styles, so its live screens look the same in the canvas
@@ -469,16 +473,42 @@ export function createSiteEditor(els: SiteEditorContainers, ui: SiteEditorUi, in
     ui.setBusy(true, true);
     ui.setStatus(isBlock ? 'AI is editing the selected block…' : 'AI is editing the page…');
     try {
-      // 1) real facts from the web, only if the request needs them (deepseek decides, tools on)
-      ui.setStatus('Checking whether web facts are needed…');
-      const pageText = editor.Canvas.getDocument()?.body.innerText ?? '';
-      const facts = await step(factsForEdit(prompt, pageText, (s) => !ctrl.signal.aborted && ui.setStatus(s)));
       const reference = await step(referenceNote());
-      let request = facts ? `${prompt}\n\nFacts found on the web (use these, do not invent other facts):\n${facts}` : prompt;
+      let request = prompt;
       if (reference) {
         request += `\n\nThe user attached screenshot(s) as visual reference (described by a vision model, numbered). Follow them where the request refers to them:\n${reference}`;
       }
 
+      // 1) deepseek plans OPERATIONS on a short map of the tab (move, swap, text, style, insert…)
+      ui.setStatus('AI is planning the change…');
+      const selectedId = isBlock ? selected!.getId() : undefined;
+      const currentCss = () => editor.getCss({ avoidProtected: true }) ?? '';
+      const map = pageMap(pageRoot(), selectedId);
+      let plan = await step(planOps(request, map.text, currentCss()));
+
+      // 2) real facts from the web, only when the planner asks for them
+      if (plan.needFacts) {
+        ui.setStatus('Looking up facts on the web…');
+        const pageText = editor.Canvas.getDocument()?.body.innerText ?? '';
+        const facts = await step(factsForEdit(prompt, pageText, (s) => !ctrl.signal.aborted && ui.setStatus(s)));
+        if (facts) request += `\n\nFacts found on the web (use these, do not invent other facts):\n${facts}`;
+        ui.setStatus('AI is planning the change…');
+        plan = await step(planOps(request, map.text, currentCss(), false));
+      }
+
+      if (!plan.rewrite) {
+        if (!plan.ops.length) {
+          ui.setStatus(plan.note ? `AI: ${plan.note}` : 'AI found nothing to change. Try naming the part, e.g. "swap Wi-Fi and Parking".', true);
+          return false;
+        }
+        // 3) the editor applies them; glm looks only at new markup (insert / replace)
+        const note = await step(applyPlan(prompt, request, plan, map, selectedId, step, ctrl));
+        clearShots();
+        ui.setStatus(note);
+        return true;
+      }
+
+      // Fallback for redesigns: the model writes the block / the whole tab again
       let verdictNote = '';
       if (isBlock) {
         // a block is replaced only once at the end; progress is shown in the overlay
@@ -565,6 +595,113 @@ export function createSiteEditor(els: SiteEditorContainers, ui: SiteEditorUi, in
       if (isStopped(e)) throw e;
       return { result, note: 'Done (visual check unavailable)' }; // the check is a bonus, never a blocker
     }
+  }
+
+  // ---------- AI operations (ops.ts): the usual path ----------
+
+  /** The page as components + CSS, to go back to it or to set it again as one undo step. */
+  function capturePage() {
+    // a deep copy: toJSON() keeps live child collections (see startPageStream)
+    return { json: JSON.parse(JSON.stringify(editor.getComponents())), css: editor.getCss({ avoidProtected: true }) ?? '' };
+  }
+  type PageCapture = ReturnType<typeof capturePage>;
+
+  function restorePage(p: PageCapture) {
+    editor.setComponents(p.json);
+    applyCss(p.css); // setComponents() drops the #id rules of removed components
+  }
+
+  const silently = (fn: () => void) => editor.UndoManager.skip(fn);
+
+  function fontLinks() {
+    return [...(editor.Canvas.getDocument()?.querySelectorAll<HTMLLinkElement>('link[href*="fonts.googleapis"]') ?? [])].map((l) => l.href);
+  }
+
+  /**
+   * Applies the planned operations, untracked; new markup (insert / replace) is checked by glm and
+   * re-planned once if it missed. At the end the page is set again from a capture so the whole
+   * request is ONE undo step. Stop or an error puts the page back as it was.
+   */
+  async function applyPlan(
+    prompt: string,
+    request: string,
+    plan: Plan,
+    map: PageMap,
+    selectedId: string | undefined,
+    step: <T>(p: Promise<T>) => Promise<T>,
+    ctrl: AbortController,
+  ): Promise<string> {
+    const before = capturePage();
+    const beforeHtml = currentHtml();
+    const apply = (ops: Op[], m: PageMap) => {
+      let report: ApplyReport = { applied: 0, skipped: [] };
+      silently(() => {
+        report = applyOps(ops, { editor, byId: m.byId, root: pageRoot(), replace: replaceComponent });
+      });
+      return report;
+    };
+    try {
+      let ops = plan.ops;
+      if (ops.some((o) => JSON.stringify(o).includes('photo:'))) {
+        ui.setStatus('Finding photos…');
+        ops = await step(resolveOpPhotos(ops));
+      }
+      let report = apply(ops, map);
+      if (!report.applied) throw new Error(`nothing could be applied (${report.skipped[0] ?? 'no operations'})`);
+      let note = plan.note || 'Done';
+
+      if (needsVisualCheck(ops)) {
+        try {
+          ui.setStatus('Checking the new part (glm looks at screenshots)…');
+          const v = await step(
+            verifyEdit(
+              prompt,
+              withSlotPlaceholders({ html: beforeHtml, css: before.css }),
+              withSlotPlaceholders({ html: currentHtml(), css: editor.getCss({ avoidProtected: true }) ?? '' }),
+              '',
+              fontLinks(),
+            ),
+          );
+          if (v.done) note += ' · checked by glm';
+          else {
+            // back to the start and one more plan with glm's notes
+            ui.setStatus(`glm: not quite — retrying (${v.problems[0] ?? 'request not visible'})`.slice(0, 120));
+            silently(() => restorePage(before));
+            const fresh = pageMap(pageRoot(), selectedId);
+            const retry = `${request}\n\nYour previous operations were checked on screenshots and were NOT good enough:\n${v.problems
+              .map((p) => `- ${p}`)
+              .join('\n')}\nFix exactly these problems.`;
+            const plan2 = await step(planOps(retry, fresh.text, editor.getCss({ avoidProtected: true }) ?? '', false));
+            let ops2 = plan2.ops;
+            if (ops2.some((o) => JSON.stringify(o).includes('photo:'))) ops2 = await step(resolveOpPhotos(ops2));
+            report = apply(ops2, fresh);
+            if (!report.applied) throw new Error(`the retry could not be applied (${report.skipped[0] ?? 'no operations'})`);
+            note = `${plan2.note || plan.note || 'Done'} · fixed after glm review`;
+          }
+        } catch (e) {
+          if (isStopped(e)) throw e;
+          if (/could not be applied/.test((e as Error).message)) throw e;
+          note += ' (visual check unavailable)';
+        }
+      }
+      if (ctrl.signal.aborted) throw new StoppedError();
+
+      // one undo step: back to `before` silently, then set the result tracked
+      const after = capturePage();
+      silently(() => restorePage(before));
+      restorePage(after);
+      const again = selectedId ? editor.getWrapper()?.find(`#${selectedId}`)[0] : undefined;
+      if (again) editor.select(again);
+      if (report.skipped.length) note += ` · skipped ${report.skipped.length}: ${report.skipped[0]}`;
+      return note;
+    } catch (e) {
+      silently(() => restorePage(before));
+      throw e;
+    }
+  }
+
+  function currentHtml() {
+    return editor.getHtml().replace(/^\s*<body[^>]*>/i, '').replace(/<\/body>\s*$/i, '').trim();
   }
 
   /**
