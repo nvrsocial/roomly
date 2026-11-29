@@ -1,106 +1,76 @@
-import React, { useState } from 'react';
-import type { EventSnapshot } from '@eventscape/types';
-import { mealPassCode, mealRedemptionsOf, mealsOf } from '@eventscape/api-client';
+import React from 'react';
+import type { Attendee, EventSnapshot, MealSlot } from '@eventscape/types';
+import { mealAllowance, mealPassCode, mealRedemptionsOf, mealsOf } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
 import { Badge, Button, Card, QrCodeBox } from '@eventscape/ui';
-
-// Which attendee this phone belongs to, per event: { [eventId]: attendeeId }.
-const PASS_OWNER_KEY = 'eventscape_meal_pass_v1';
-
-function readOwners(): Record<string, string> {
-  try {
-    const saved = JSON.parse(localStorage.getItem(PASS_OWNER_KEY) || '{}');
-    return saved && typeof saved === 'object' ? saved : {};
-  } catch {
-    return {};
-  }
-}
-
-export function readMealPassOwner(eventId: string): string | undefined {
-  return readOwners()[eventId];
-}
-
-export function saveMealPassOwner(eventId: string, attendeeId: string | null) {
-  const owners = readOwners();
-  if (attendeeId) owners[eventId] = attendeeId;
-  else delete owners[eventId];
-  try {
-    localStorage.setItem(PASS_OWNER_KEY, JSON.stringify(owners));
-  } catch {
-    // storage unavailable: the pass lasts until the page is reloaded
-  }
-}
+import type { ParticipantUser } from './session';
 
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 /**
- * Meals tab: the attendee's personal meal pass (a QR the organizer scans at the food counter)
- * and which meals they have collected. Updates live: the scan in the Studio sends an SSE event.
+ * Coupons tab: the signed-in person's coupons (set up by the admins in Live Control → Coupons)
+ * and one QR the counter scans for all of them. Updates live: a scan in the Studio sends an SSE event.
+ * The person comes from the sign-in (`me`), so this tab never asks for an email.
  */
-export function MealsView({ snapshot }: { snapshot: EventSnapshot }) {
+export function MealsView({
+  snapshot,
+  user,
+  me,
+  onSignIn,
+}: {
+  snapshot: EventSnapshot;
+  user: ParticipantUser | null;
+  me: Attendee | undefined;
+  onSignIn: () => void;
+}) {
   const { t, loc } = useI18n();
-  const eventId = snapshot.event.id;
-  const [ownerId, setOwnerId] = useState<string | undefined>(() => readMealPassOwner(eventId));
-  const [email, setEmail] = useState('');
-  const [error, setError] = useState('');
 
-  const me = snapshot.attendees.find((a) => a.id === ownerId);
-  const meals = mealsOf(snapshot);
-  const mine = mealRedemptionsOf(snapshot).filter((r) => r.attendeeId === me?.id);
-
-  const findPass = (e: React.FormEvent) => {
-    e.preventDefault();
-    const key = email.trim().toLowerCase();
-    if (!key) return;
-    const match = snapshot.attendees.find((a) => a.email.toLowerCase() === key);
-    if (!match) {
-      setError(t('mealNotFound'));
-      return;
-    }
-    setError('');
-    saveMealPassOwner(eventId, match.id);
-    setOwnerId(match.id);
-  };
-
-  const forget = () => {
-    saveMealPassOwner(eventId, null);
-    setOwnerId(undefined);
-    setEmail('');
-  };
-
-  if (!me) {
+  if (!user) {
     return (
       <Card>
         <Badge tone="magenta">{t('navMeals').toUpperCase()}</Badge>
-        <div style={{ fontWeight: 800, fontSize: '1.15rem', margin: '10px 0 6px' }}>{t('mealPassTitle')}</div>
+        <div style={{ fontWeight: 800, fontSize: '1.15rem', margin: '10px 0 6px' }}>{t('couponSignInTitle')}</div>
         <p style={{ margin: '0 0 14px', fontSize: '0.88rem', color: 'var(--dt-text-secondary)', lineHeight: 1.5 }}>
-          {t('mealPassFindHint')}
+          {t('couponSignInHint')}
         </p>
-        <form onSubmit={findPass} style={{ display: 'grid', gap: 8 }}>
-          <input
-            className="pp-input"
-            type="email"
-            inputMode="email"
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder={t('mealEmailPlaceholder')}
-            aria-label="Email"
-          />
-          <Button type="submit" disabled={!email.trim()} style={{ width: '100%' }}>
-            {t('mealShowPass')}
-          </Button>
-          {error ? <div style={{ color: 'var(--dt-danger)', fontSize: '0.82rem' }} role="alert">{error}</div> : null}
-        </form>
+        <Button onClick={onSignIn} style={{ width: '100%' }}>🔐 {t('signInEntra')}</Button>
       </Card>
     );
   }
 
+  if (!me) {
+    return (
+      <Card>
+        <div style={{ fontWeight: 800, fontSize: '1.05rem', marginBottom: 6 }}>{user.name}</div>
+        <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--dt-text-secondary)' }}>{t('couponNoneForYou')}</p>
+      </Card>
+    );
+  }
+
+  const redemptions = mealRedemptionsOf(snapshot).filter((r) => r.attendeeId === me.id);
+  const mine = mealsOf(snapshot)
+    .map((m) => {
+      const used = redemptions.filter((r) => r.mealId === m.id);
+      return { meal: m, allowed: mealAllowance(m, me.id), used: used.length, last: used[used.length - 1] };
+    })
+    .filter((c) => c.allowed > 0);
+
   const now = new Date().toTimeString().slice(0, 5);
-  const serving = meals.find((m) => m.startTime <= now && now <= m.endTime);
-  const servingDone = serving ? mine.find((r) => r.mealId === serving.id) : undefined;
+  const isNow = (m: MealSlot) => m.startTime <= now && now <= m.endTime;
+  // Grey the QR when every coupon that is valid right now is used up, so the counter sees it at a glance.
+  const nowCoupons = mine.filter((c) => isNow(c.meal));
+  const nowUsedUp = nowCoupons.length > 0 && nowCoupons.every((c) => c.used >= c.allowed) ? nowCoupons[0] : undefined;
   const diet = me.diet && me.diet.toLowerCase() !== 'none' ? me.diet : '';
   const cancelled = me.status === 'cancelled';
+
+  if (mine.length === 0) {
+    return (
+      <Card>
+        <div style={{ fontWeight: 800, fontSize: '1.05rem', marginBottom: 6 }}>{me.name}</div>
+        <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--dt-text-secondary)' }}>{t('couponNoneForYou')}</p>
+      </Card>
+    );
+  }
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
@@ -109,12 +79,12 @@ export function MealsView({ snapshot }: { snapshot: EventSnapshot }) {
         <div style={{ fontWeight: 800, fontSize: '1.2rem', marginTop: 10 }}>{me.name}</div>
         <div style={{ fontSize: '0.82rem', color: 'var(--dt-text-secondary)', marginTop: 2 }}>{me.company}</div>
 
-        <div className={`pp-meal-qr ${servingDone || cancelled ? 'is-used' : ''}`}>
-          <QrCodeBox value={mealPassCode(eventId, me.personalToken)} size={216} />
-          {servingDone && serving ? (
+        <div className={`pp-meal-qr ${nowUsedUp || cancelled ? 'is-used' : ''}`}>
+          <QrCodeBox value={mealPassCode(snapshot.event.id, me.personalToken)} size={216} />
+          {nowUsedUp && nowUsedUp.last ? (
             <div className="pp-meal-stamp" role="status">
               <span aria-hidden="true">✓</span>
-              {loc(serving.name)} · {t('mealCollectedAt').toLowerCase()} {hhmm(servingDone.redeemedAt)}
+              {loc(nowUsedUp.meal.name)} · {t('mealCollectedAt').toLowerCase()} {hhmm(nowUsedUp.last.redeemedAt)}
             </div>
           ) : null}
         </div>
@@ -132,23 +102,35 @@ export function MealsView({ snapshot }: { snapshot: EventSnapshot }) {
       <Card>
         <div style={{ fontWeight: 800, marginBottom: 10 }}>{t('mealsToday')}</div>
         <div style={{ display: 'grid', gap: 8 }}>
-          {meals.map((m) => {
-            const got = mine.find((r) => r.mealId === m.id);
-            const isServing = serving?.id === m.id;
+          {mine.map(({ meal, allowed, used, last }) => {
+            const left = Math.max(0, allowed - used);
+            const usedUp = left === 0;
             return (
-              <div key={m.id} className={`pp-meal-row ${got ? 'is-collected' : ''}`}>
+              <div key={meal.id} className={`pp-meal-row ${usedUp ? 'is-collected' : ''}`}>
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 700 }}>{loc(m.name)}</div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--dt-text-secondary)' }}>
-                    {m.startTime}–{m.endTime}
+                  <div style={{ fontWeight: 700 }}>
+                    {loc(meal.name)}
+                    {allowed > 1 ? <span style={{ color: 'var(--dt-text-secondary)', fontWeight: 600 }}> ×{allowed}</span> : null}
                   </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--dt-text-secondary)' }}>
+                    {meal.startTime}–{meal.endTime}
+                  </div>
+                  {allowed > 1 ? (
+                    <div className="pp-coupon-dots" aria-label={`${left}/${allowed} ${t('couponLeft')}`}>
+                      {Array.from({ length: allowed }, (_, i) => (
+                        <span key={i} className={i < used ? 'is-used' : ''} />
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
-                {got ? (
-                  <Badge tone="live">✓ {t('mealCollectedAt')} {hhmm(got.redeemedAt)}</Badge>
-                ) : isServing ? (
-                  <Badge tone="magenta">{t('mealServingNow')}</Badge>
-                ) : now < m.startTime ? (
-                  <Badge tone="neutral">{t('mealFrom')} {m.startTime}</Badge>
+                {usedUp ? (
+                  <Badge tone="live">✓ {allowed > 1 ? t('couponUsedUp') : t('mealCollectedAt')}{last ? ` ${hhmm(last.redeemedAt)}` : ''}</Badge>
+                ) : used > 0 ? (
+                  <Badge tone="magenta">{left}/{allowed} {t('couponLeft')}</Badge>
+                ) : isNow(meal) ? (
+                  <Badge tone="magenta">{t('mealServingNow')}{allowed > 1 ? ` · ${left}/${allowed}` : ''}</Badge>
+                ) : now < meal.startTime ? (
+                  <Badge tone="neutral">{t('mealFrom')} {meal.startTime}</Badge>
                 ) : (
                   <Badge tone="neutral">{t('mealNotCollected')}</Badge>
                 )}
@@ -156,9 +138,6 @@ export function MealsView({ snapshot }: { snapshot: EventSnapshot }) {
             );
           })}
         </div>
-        <button type="button" className="pp-link" onClick={forget} style={{ marginTop: 14 }}>
-          {t('mealNotYou')}
-        </button>
       </Card>
     </div>
   );

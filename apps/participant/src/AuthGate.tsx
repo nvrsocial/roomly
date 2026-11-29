@@ -2,15 +2,21 @@ import React, { useState } from 'react';
 import type { EventSnapshot, Language } from '@eventscape/types';
 import { useI18n } from '@eventscape/i18n';
 import { Badge, Button, Card, DtMark, LanguageSwitcher, PhaseBadge } from '@eventscape/ui';
+import type { ParticipantUser } from './session';
 
 export function AuthGate({
   events,
   lang,
+  user,
+  onSignIn,
   onLangChange,
   onEnterEvent,
 }: {
   events: EventSnapshot[];
   lang: Language;
+  user: ParticipantUser | null;
+  /** Opens the (demo) Entra ID account picker. */
+  onSignIn: () => void;
   onLangChange: (l: Language) => void;
   onEnterEvent: (eventId: string, authMode: 'entra' | 'code' | 'guest') => void;
 }) {
@@ -138,18 +144,29 @@ export function AuthGate({
             </div>
           </div>
 
-          <Button
-            variant="secondary"
-            style={{ width: '100%' }}
-            onClick={() =>
-              onEnterEvent(
-                events.find((e) => e.event.audience === 'internal')?.event.id || events[0]?.event.id,
-                'entra'
-              )
-            }
-          >
-            🔐 {t('signInEntra')}
-          </Button>
+          {user ? (
+            <div style={{ display: 'grid', gap: 8 }}>
+              <Button
+                variant="secondary"
+                style={{ width: '100%' }}
+                onClick={() => {
+                  // Continue into an event the signed-in person is registered for
+                  const email = user.email.toLowerCase();
+                  const mine = events.find((e) => e.attendees.some((a) => a.email.toLowerCase() === email));
+                  onEnterEvent((mine ?? events[0])?.event.id, 'entra');
+                }}
+              >
+                🔐 {t('signedInAs')} {user.name}
+              </Button>
+              <button type="button" className="pp-link" onClick={onSignIn} style={{ justifySelf: 'center' }}>
+                {t('chooseAccount')}
+              </button>
+            </div>
+          ) : (
+            <Button variant="secondary" style={{ width: '100%' }} onClick={onSignIn}>
+              🔐 {t('signInEntra')}
+            </Button>
+          )}
         </Card>
       </div>
     </div>

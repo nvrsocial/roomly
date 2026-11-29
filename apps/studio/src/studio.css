@@ -212,3 +212,17 @@ textarea.es-input { resize: vertical; line-height: 1.5; }
   .es-meal-scan { max-width: 480px; }
   .es-meal-list-head { flex-wrap: wrap; }
 }
+
+/* Coupon setup (Live Control → Coupons → Set up coupons) */
+.es-page .es-coupon-editor { margin-top: 0; }
+.es-coupon-row { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--dt-border); border-radius: var(--dt-radius-md); background: var(--dt-bg-input); }
+.es-coupon-fields { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.es-coupon-fields .es-icon-btn { margin-bottom: 4px; }
+.es-field { display: grid; gap: 4px; font-size: 0.76rem; font-weight: 600; color: var(--dt-text-muted); }
+.es-field .es-input { background: var(--dt-bg-card); }
+.es-field-grow { flex: 1 1 200px; }
+.es-field input[type='time'] { width: 120px; }
+.es-field-num input { width: 96px; }
+.es-coupon-who { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.es-coupon-who .dt-segmented { align-self: center; }
+.es-chip.is-on { border-color: var(--dt-magenta); background: var(--dt-magenta-soft); color: var(--dt-magenta-light); font-weight: 600; }

@@ -98,3 +98,33 @@
   padding: 10px 12px; border-radius: 10px; border: 1px solid var(--dt-border); background: var(--dt-bg-input);
 }
 .pp-meal-row.is-collected { background: var(--dt-live-soft); border-color: transparent; }
+/* Used / left dots for coupons that can be used more than once */
+.pp-coupon-dots { display: flex; gap: 4px; margin-top: 6px; }
+.pp-coupon-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--dt-magenta); }
+.pp-coupon-dots span.is-used { background: var(--dt-border-strong); }
+
+/* Bottom sheet: demo Entra ID account picker */
+.pp-sheet-backdrop {
+  position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center;
+  background: rgba(0, 0, 0, 0.45); animation: pp-fade 0.2s ease;
+}
+.pp-sheet {
+  width: 100%; max-width: 520px; box-sizing: border-box; padding: 20px 18px 22px;
+  border-radius: 20px 20px 0 0; background: var(--dt-bg-elevated); color: var(--dt-text);
+  box-shadow: 0 -12px 32px -12px rgba(0, 0, 0, 0.3); animation: pp-sheet-up 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes pp-fade { from { opacity: 0; } }
+@keyframes pp-sheet-up { from { transform: translateY(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pp-sheet, .pp-sheet-backdrop { animation: none; } }
+.pp-account {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; text-align: left;
+  border: 1px solid var(--dt-border); border-radius: 12px; background: var(--dt-bg-input);
+  color: var(--dt-text); font: inherit; cursor: pointer; transition: border-color 0.2s;
+}
+.pp-account:hover { border-color: var(--dt-magenta); }
+.pp-avatar {
+  flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--dt-magenta-soft); color: var(--dt-magenta-light); font-weight: 800; font-size: 0.82rem;
+}
+.pp-account-name { display: block; font-weight: 700; font-size: 0.92rem; }
+.pp-account-email { display: block; font-size: 0.76rem; color: var(--dt-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

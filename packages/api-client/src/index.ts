@@ -35,11 +35,18 @@ export const DEFAULT_MEALS: MealSlot[] = [
 ];
 
 export function mealsOf(snapshot: EventSnapshot): MealSlot[] {
-  return snapshot.meals && snapshot.meals.length > 0 ? snapshot.meals : DEFAULT_MEALS;
+  // An empty list is the admin's choice (no coupons); only missing data gets the defaults.
+  return Array.isArray(snapshot.meals) ? snapshot.meals : DEFAULT_MEALS;
 }
 
 export function mealRedemptionsOf(snapshot: EventSnapshot): MealRedemption[] {
   return snapshot.mealRedemptions || [];
+}
+
+/** How many times this attendee may use this coupon (0 = it is not for them). Same rule as the dev-api. */
+export function mealAllowance(meal: MealSlot, attendeeId: string): number {
+  if (meal.audience === 'selected' && !(meal.attendeeIds || []).includes(attendeeId)) return 0;
+  return Math.max(1, meal.perPerson ?? 1);
 }
 
 /** Text inside the participant's meal pass QR. The Studio scanner sends it to the API as it is. */
@@ -698,6 +705,14 @@ export const eventscapeApi = {
     return apiFetch<MealScanResult>(`/api/events/${eventId}/meals/redeem`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  /** Admin: replace the event's coupon list (names, times, how many per person, who gets them). */
+  async updateMeals(eventId: string, meals: MealSlot[]): Promise<EventSnapshot> {
+    return apiFetch<EventSnapshot>(`/api/events/${eventId}/meals`, {
+      method: 'PUT',
+      body: JSON.stringify({ meals }),
     });
   },
 

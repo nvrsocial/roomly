@@ -117,7 +117,7 @@ export function LiveControlView({
         sub={
           view === 'sessions'
             ? 'Every change reaches participants in about a second.'
-            : 'Scan the meal pass on the participant\'s phone. One meal per person; their pass shows it right away.'
+            : 'Set up the coupons and scan the QR on the participant\'s phone. Their Coupons tab updates right away.'
         }
         right={
           <Segmented<EventPhase>
@@ -132,7 +132,7 @@ export function LiveControlView({
       <Segmented<LiveView>
         label="Live Control section"
         value={view}
-        options={[['sessions', 'Sessions & announcements'], ['meals', 'Meal check-in']]}
+        options={[['sessions', 'Sessions & announcements'], ['meals', 'Coupons']]}
         onChange={setView}
       />
 

@@ -723,7 +723,7 @@ const DEFAULT_MEALS = [
 /** Adds the meal lists to an event that has none. Returns true when it changed something. */
 function ensureMeals(snap) {
   let changed = false;
-  if (!Array.isArray(snap.meals) || snap.meals.length === 0) {
+  if (!Array.isArray(snap.meals)) {
     snap.meals = structuredClone(DEFAULT_MEALS);
     changed = true;
   }
@@ -732,6 +732,44 @@ function ensureMeals(snap) {
     changed = true;
   }
   return changed;
+}
+
+/** How many times this attendee may use this coupon (0 = not for them). Same rule as mealAllowance in api-client. */
+function mealAllowance(meal, attendeeId) {
+  if (meal.audience === 'selected' && !(meal.attendeeIds || []).includes(attendeeId)) return 0;
+  return Math.max(1, Number(meal.perPerson) || 1);
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Cleans the coupon list an admin sends. Unknown attendees are dropped; a name in one language fills the others. */
+function sanitizeMeals(list, snap) {
+  if (!Array.isArray(list)) return null;
+  const known = new Set(snap.attendees.map((a) => a.id));
+  return list
+    .map((m, i) => {
+      const raw = m && typeof m.name === 'object' ? m.name : { en: String(m?.name || '') };
+      const fallback = String(raw.en || raw.sk || raw.de || '').trim();
+      if (!fallback) return null;
+      const name = {
+        en: String(raw.en || fallback).trim(),
+        sk: String(raw.sk || fallback).trim(),
+        de: String(raw.de || fallback).trim(),
+      };
+      const startTime = HHMM.test(m.startTime) ? m.startTime : '08:00';
+      const endTime = HHMM.test(m.endTime) && m.endTime >= startTime ? m.endTime : startTime;
+      const audience = m.audience === 'selected' ? 'selected' : 'all';
+      return {
+        id: typeof m.id === 'string' && m.id ? m.id : `meal-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+        name,
+        startTime,
+        endTime,
+        perPerson: Math.min(20, Math.max(1, Math.round(Number(m.perPerson) || 1))),
+        audience,
+        attendeeIds: audience === 'selected' ? [...new Set((m.attendeeIds || []).filter((id) => known.has(id)))] : [],
+      };
+    })
+    .filter(Boolean);
 }
 
 function loadDb() {
@@ -2758,8 +2796,20 @@ const server = http.createServer(async (req, res) => {
       if (!attendee) return sendJson(res, 200, { result: 'not_found', meal, snapshot: snap });
       if (attendee.status === 'cancelled') return sendJson(res, 200, { result: 'cancelled', attendee, meal, snapshot: snap });
 
-      const previous = snap.mealRedemptions.find((r) => r.attendeeId === attendee.id && r.mealId === meal.id);
-      if (previous) return sendJson(res, 200, { result: 'already', attendee, meal, previous, snapshot: snap });
+      const allowed = mealAllowance(meal, attendee.id);
+      if (allowed === 0) return sendJson(res, 200, { result: 'not_eligible', attendee, meal, used: 0, allowed, snapshot: snap });
+      const earlier = snap.mealRedemptions.filter((r) => r.attendeeId === attendee.id && r.mealId === meal.id);
+      if (earlier.length >= allowed) {
+        return sendJson(res, 200, {
+          result: 'already',
+          attendee,
+          meal,
+          previous: earlier[earlier.length - 1],
+          used: earlier.length,
+          allowed,
+          snapshot: snap,
+        });
+      }
 
       const redemption = {
         id: `meal-r-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -2782,7 +2832,33 @@ const server = http.createServer(async (req, res) => {
       });
       persistDb(db);
       emitSse(snap.event.id, 'meal_redeemed', { attendeeId: attendee.id, mealId: meal.id });
-      return sendJson(res, 200, { result: 'ok', attendee, meal, redemption, snapshot: snap });
+      return sendJson(res, 200, { result: 'ok', attendee, meal, redemption, used: earlier.length + 1, allowed, snapshot: snap });
+    }
+
+    // Admin: the coupon list of the event (Live Control → Coupons → Set up coupons).
+    // Redemptions of a removed coupon stay in the data but are no longer shown.
+    const mealsMatch = pathname.match(/^\/api\/events\/([^/]+)\/meals$/);
+    if (req.method === 'PUT' && mealsMatch) {
+      const snap = db.events.find((e) => e.event.id === mealsMatch[1]);
+      if (!snap) return sendJson(res, 404, { error: 'Event not found' });
+      ensureMeals(snap);
+      const body = await readBody(req);
+      const meals = sanitizeMeals(body.meals, snap);
+      if (!meals) return sendJson(res, 400, { error: 'meals must be a list' });
+      snap.meals = meals;
+      if (!Array.isArray(snap.auditLog)) snap.auditLog = [];
+      snap.auditLog.unshift({
+        id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        eventId: snap.event.id,
+        actor: 'Event Admin',
+        role: 'admin',
+        action: `Updated coupons (${meals.length})`,
+        timestamp: new Date().toISOString(),
+        undoable: false,
+      });
+      persistDb(db);
+      emitSse(snap.event.id, 'meals_updated');
+      return sendJson(res, 200, snap);
     }
 
     const mealUndoMatch = pathname.match(/^\/api\/events\/([^/]+)\/meals\/redemptions\/([^/]+)$/);

@@ -18,7 +18,9 @@ import { MaterialsView } from './MaterialsView';
 import { AskAiView } from './AskAiView';
 import { SessionDetailModal } from './SessionDetailModal';
 import { PhoneStage } from './PhoneStage';
-import { MealsView, readMealPassOwner, saveMealPassOwner } from './MealsView';
+import { MealsView } from './MealsView';
+import { AccountChooser } from './AccountChooser';
+import { findMe, loadUser, saveUser, type ParticipantUser } from './session';
 
 type Tab = 'home' | 'agenda' | 'materials' | 'meals' | 'ask' | 'settings';
 
@@ -53,6 +55,8 @@ function ParticipantShell({
   onDismissToast,
   initialRoomId,
   initialTab,
+  user,
+  onSignIn,
 }: {
   events: EventSnapshot[];
   activeSnapshot: EventSnapshot;
@@ -72,8 +76,11 @@ function ParticipantShell({
   onDismissToast: () => void;
   initialRoomId: string;
   initialTab: Tab;
+  user: ParticipantUser | null;
+  onSignIn: () => void;
 }) {
   const { t, loc } = useI18n();
+  const me = findMe(activeSnapshot, user);
   const [tab, setTab] = useState<Tab>(initialTab);
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const [showWifi, setShowWifi] = useState(false);
@@ -253,7 +260,7 @@ function ParticipantShell({
 
         {tab === 'materials' ? <MaterialsView snapshot={activeSnapshot} /> : null}
 
-        {tab === 'meals' ? <MealsView key={activeSnapshot.event.id} snapshot={activeSnapshot} /> : null}
+        {tab === 'meals' ? <MealsView snapshot={activeSnapshot} user={user} me={me} onSignIn={onSignIn} /> : null}
 
         {tab === 'ask' ? <AskAiView snapshot={activeSnapshot} /> : null}
 
@@ -262,6 +269,15 @@ function ParticipantShell({
             <Card>
               <div style={{ fontWeight: 800, marginBottom: 12 }}>{t('navSettings')}</div>
               <div style={{ display: 'grid', gap: 12 }}>
+                {user ? (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                    <span>{t('signedInAs')}</span>
+                    <span style={{ textAlign: 'right', minWidth: 0 }}>
+                      <span style={{ display: 'block', fontWeight: 700 }}>{user.name}</span>
+                      <span style={{ display: 'block', fontSize: '0.76rem', color: 'var(--dt-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.email}</span>
+                    </span>
+                  </div>
+                ) : null}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>{t('language')}</span>
                   <LanguageSwitcher lang={lang} onChange={setLang} available={activeSnapshot.event.languages} />
@@ -396,6 +412,13 @@ export function App() {
   const [liveToast, setLiveToast] = useState<string | null>(null);
   const [initialRoomId, setInitialRoomId] = useState<string>('all');
   const [initialTab, setInitialTab] = useState<Tab>('home');
+  // The signed-in person (Entra ID in the live system). Kept across reloads.
+  const [user, setUserState] = useState<ParticipantUser | null>(loadUser);
+  const [showAccounts, setShowAccounts] = useState<null | 'gate' | 'tab'>(null);
+  const setUser = useCallback((next: ParticipantUser | null) => {
+    saveUser(next);
+    setUserState(next);
+  }, []);
 
   const refreshEvents = useCallback(async () => {
     const list = await eventscapeApi.listEvents();
@@ -434,12 +457,13 @@ export function App() {
       );
     }
     if (paramMe) {
+      // A personal link signs the person in, the same as the Entra ID sign-in would
       const owner = (match ? [match] : events)
         .flatMap((e) => e.attendees)
         .find((a) => a.personalToken === paramMe);
       if (owner) {
         match = match ?? events.find((e) => e.event.id === owner.eventId);
-        saveMealPassOwner(owner.eventId, owner.id);
+        setUser({ email: owner.email, name: owner.name });
         setInitialTab('meals');
       }
     }
@@ -447,19 +471,24 @@ export function App() {
       setActiveEventId(match.event.id);
       setEntered(true);
     }
-  }, [events]);
+  }, [events, setUser]);
 
   const activeSnapshot =
     events.find((e) => e.event.id === activeEventId) || events[0];
 
   const langRef = useRef(lang);
   langRef.current = lang;
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
+  const userRef = useRef(user);
+  userRef.current = user;
 
   const handleStreamEvent = useCallback((evt: LiveStreamPayload) => {
     // A meal scan is news only on the phone whose pass was scanned.
     if (evt.type === 'meal_redeemed') {
       const data = (evt.data || {}) as { attendeeId?: string; undone?: boolean };
-      if (data.undone || !data.attendeeId || data.attendeeId !== readMealPassOwner(evt.eventId)) return;
+      const me = findMe(eventsRef.current.find((e) => e.event.id === evt.eventId), userRef.current);
+      if (data.undone || !me || data.attendeeId !== me.id) return;
       setLiveToast(`✓ ${translate(langRef.current, 'mealCollectedToast')}`);
       setTimeout(() => setLiveToast(null), 5000);
       return;
@@ -484,13 +513,14 @@ export function App() {
   }, []);
 
   const handleSignOut = useCallback(() => {
+    setUser(null);
     setEntered(false);
     setInitialRoomId('all');
     setInitialTab('home');
     if (window.location.search) {
       window.history.replaceState({}, '', window.location.pathname);
     }
-  }, []);
+  }, [setUser]);
 
   const { connected } = useEventStream(
     entered ? activeSnapshot?.event.id : undefined,
@@ -525,6 +555,8 @@ export function App() {
         <AuthGate
           events={events}
           lang={lang}
+          user={user}
+          onSignIn={() => setShowAccounts('gate')}
           onLangChange={setLang}
           onEnterEvent={(id) => {
             setActiveEventId(id);
@@ -551,8 +583,26 @@ export function App() {
           onDismissToast={() => setLiveToast(null)}
           initialRoomId={initialRoomId}
           initialTab={initialTab}
+          user={user}
+          onSignIn={() => setShowAccounts('tab')}
         />
       )}
+      {showAccounts ? (
+        <AccountChooser
+          events={events}
+          onClose={() => setShowAccounts(null)}
+          onChoose={(account, eventIds) => {
+            setUser(account);
+            // From the start screen: open the person's event; from the Coupons tab: stay where they are
+            if (showAccounts === 'gate') {
+              const target = eventIds.includes(activeEventId) ? activeEventId : eventIds[0];
+              if (target) setActiveEventId(target);
+              setEntered(true);
+            }
+            setShowAccounts(null);
+          }}
+        />
+      ) : null}
       </PhoneStage>
     </I18nProvider>
   );

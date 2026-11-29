@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EventSnapshot, MealScanResult } from '@eventscape/types';
-import { eventscapeApi, mealRedemptionsOf, mealsOf } from '@eventscape/api-client';
+import { eventscapeApi, mealAllowance, mealRedemptionsOf, mealsOf } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
 import { Badge, Button, Icon, Segmented } from '@eventscape/ui';
+import { CouponEditor } from './CouponEditor';
 
 // The browser's own QR reader (Chrome, Edge, Android). Not in TypeScript's DOM types yet.
 interface DetectedCode {
@@ -56,9 +57,9 @@ function beep(ok: boolean) {
 }
 
 /**
- * Live Control → Meal check-in. The organizer scans the participant's meal pass QR
- * (Meals tab on the participant site). One meal per person per meal slot; the list below
- * shows who has collected it, and the participant sees "Collected" on their pass right away.
+ * Live Control → Coupons. The admin sets up the coupons (name, time, how many per person, for whom)
+ * and scans the participant's QR (Coupons tab on the participant site). The list shows who has used
+ * what, and the participant's tab updates right away.
  */
 export function MealCheckInView({
   snapshot,
@@ -81,6 +82,7 @@ export function MealCheckInView({
   const [manualCode, setManualCode] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ListFilter>('all');
+  const [editing, setEditing] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -214,41 +216,91 @@ export function MealCheckInView({
     lastCodeRef.current = { code: '', at: 0 };
   };
 
-  // Who has this meal already
-  const byAttendee = new Map(redemptions.filter((r) => r.mealId === meal?.id).map((r) => [r.attendeeId, r]));
-  const eligible = snapshot.attendees.filter((a) => a.status !== 'cancelled');
-  const collected = eligible.filter((a) => byAttendee.has(a.id)).length;
-  const pct = eligible.length ? Math.round((collected / eligible.length) * 100) : 0;
+  // Who has used this coupon, and how often
+  const usedBy = new Map<string, typeof redemptions>();
+  for (const r of redemptions) {
+    if (r.mealId !== meal?.id) continue;
+    usedBy.set(r.attendeeId, [...(usedBy.get(r.attendeeId) || []), r]);
+  }
+  const usage = (attendeeId: string) => {
+    const list = usedBy.get(attendeeId) || [];
+    return { list, used: list.length, allowed: meal ? mealAllowance(meal, attendeeId) : 0 };
+  };
+  const active = snapshot.attendees.filter((a) => a.status !== 'cancelled');
+  const totalAllowed = active.reduce((sum, a) => sum + usage(a.id).allowed, 0);
+  const totalUsed = active.reduce((sum, a) => sum + Math.min(usage(a.id).used, usage(a.id).allowed), 0);
+  const pct = totalAllowed ? Math.round((totalUsed / totalAllowed) * 100) : 0;
 
   const query = search.trim().toLowerCase();
   const rows = [...snapshot.attendees]
     .filter((a) => !query || a.name.toLowerCase().includes(query) || a.email.toLowerCase().includes(query) || a.company.toLowerCase().includes(query))
-    .filter((a) => (filter === 'all' ? true : filter === 'collected' ? byAttendee.has(a.id) : !byAttendee.has(a.id)))
-    .sort((a, b) => Number(byAttendee.has(a.id)) - Number(byAttendee.has(b.id)) || a.name.localeCompare(b.name));
+    .filter((a) => {
+      const u = usage(a.id);
+      if (filter === 'collected') return u.used > 0;
+      if (filter === 'waiting') return a.status !== 'cancelled' && u.used < u.allowed;
+      return true;
+    })
+    .sort((a, b) => {
+      const ua = usage(a.id);
+      const ub = usage(b.id);
+      const rank = (u: typeof ua) => (u.allowed === 0 ? 2 : u.used >= u.allowed ? 1 : 0);
+      return rank(ua) - rank(ub) || a.name.localeCompare(b.name);
+    });
+
+  const editor = editing ? (
+    <CouponEditor
+      snapshot={snapshot}
+      onClose={() => setEditing(false)}
+      onSaved={(snap) => {
+        onUpdated(snap);
+        setEditing(false);
+        setResult(null);
+      }}
+    />
+  ) : null;
 
   if (!meal) {
-    return <p className="es-muted">This event has no meals set up.</p>;
+    return (
+      <div className="es-page">
+        {editor ?? (
+          <section className="es-panel">
+            <h2><Icon name="food" /> No coupons yet</h2>
+            <p className="es-muted" style={{ margin: '0 0 14px' }}>
+              Set up what attendees get, e.g. Breakfast ×1, Lunch ×1, Coffee ×2. Each person then sees their coupons on the participant site.
+            </p>
+            <Button onClick={() => setEditing(true)}><Icon name="plus" /> Set up coupons</Button>
+          </section>
+        )}
+      </div>
+    );
   }
 
   return (
     <div className="es-page">
       <div className="es-toolbar">
-        <Segmented<string>
-          label="Meal"
-          value={meal.id}
-          options={meals.map((m): [string, string] => [m.id, `${loc(m.name)} · ${m.startTime}–${m.endTime}`])}
-          onChange={changeMeal}
-        />
-        <div className="es-meal-progress" aria-label={`${collected} of ${eligible.length} collected`}>
-          <span><b>{collected}</b> / {eligible.length} collected</span>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Segmented<string>
+            label="Coupon"
+            value={meal.id}
+            options={meals.map((m): [string, string] => [m.id, `${loc(m.name)} · ${m.startTime}–${m.endTime}`])}
+            onChange={changeMeal}
+          />
+          <Button size="sm" variant="secondary" onClick={() => setEditing(!editing)} aria-expanded={editing}>
+            <Icon name="list" /> Set up coupons
+          </Button>
+        </div>
+        <div className="es-meal-progress" aria-label={`${totalUsed} of ${totalAllowed} used`}>
+          <span><b>{totalUsed}</b> / {totalAllowed} used</span>
           <span className="es-meal-bar"><span style={{ width: `${pct}%` }} /></span>
         </div>
       </div>
 
+      {editor}
+
       <div className="es-meal-grid">
         {/* Scanner */}
         <section className="es-panel es-meal-scan">
-          <h2><Icon name="qr" /> Scan meal pass</h2>
+          <h2><Icon name="qr" /> Scan coupon QR</h2>
           <div className={`es-scanner ${camera === 'on' ? 'is-on' : ''}`}>
             <video ref={videoRef} muted playsInline aria-label="Camera preview" />
             {camera === 'on' ? (
@@ -261,7 +313,10 @@ export function MealCheckInView({
                 <Icon name="camera" />
                 {detectorCtor ? (
                   <>
-                    <p>Point the camera at the QR on the participant's Meals tab. Each person gets one {loc(meal.name).toLowerCase()}.</p>
+                    <p>
+                      Point the camera at the QR on the participant's Coupons tab.{' '}
+                      {(meal.perPerson ?? 1) > 1 ? `Each person can use ${loc(meal.name)} ${meal.perPerson}×.` : `Each person gets one ${loc(meal.name).toLowerCase()}.`}
+                    </p>
                     <Button onClick={startCamera} disabled={camera === 'starting'}>
                       <Icon name="camera" /> {camera === 'starting' ? 'Starting…' : 'Start camera'}
                     </Button>
@@ -296,7 +351,7 @@ export function MealCheckInView({
           </form>
         </section>
 
-        {/* Everyone and their status for this meal */}
+        {/* Everyone and how much of this coupon they used */}
         <section className="es-meal-list">
           <div className="es-meal-list-head">
             <input
@@ -309,22 +364,24 @@ export function MealCheckInView({
             <Segmented<ListFilter>
               label="Show"
               value={filter}
-              options={[['all', 'All'], ['waiting', 'Not yet'], ['collected', 'Collected']]}
+              options={[['all', 'All'], ['waiting', 'Not used'], ['collected', 'Used']]}
               onChange={setFilter}
             />
           </div>
 
           {snapshot.attendees.length === 0 ? (
-            <p className="es-muted">No attendees yet. Import them in Attendance; each one gets a meal pass on the participant site.</p>
+            <p className="es-muted">No attendees yet. Import them in Attendance; each one then sees their coupons on the participant site.</p>
           ) : rows.length === 0 ? (
             <p className="es-muted">Nobody matches.</p>
           ) : (
             <div className="es-list">
               {rows.map((a) => {
-                const got = byAttendee.get(a.id);
+                const { list, used, allowed } = usage(a.id);
+                const last = list[list.length - 1];
                 const diet = a.diet && a.diet.toLowerCase() !== 'none' ? a.diet : '';
+                const cancelled = a.status === 'cancelled';
                 return (
-                  <div key={a.id} className={`es-row es-meal-row ${got ? 'is-collected' : ''}`}>
+                  <div key={a.id} className={`es-row es-meal-row ${allowed === 0 ? 'is-done' : ''}`}>
                     <div style={{ minWidth: 0 }}>
                       <div className="es-row-title">{a.name}</div>
                       <div className="es-row-sub">
@@ -332,21 +389,26 @@ export function MealCheckInView({
                         {diet ? <> · <span className="es-meal-diet">{diet}</span></> : null}
                       </div>
                     </div>
-                    {a.status === 'cancelled' ? (
+                    {cancelled ? (
                       <Badge tone="danger">Cancelled</Badge>
-                    ) : got ? (
-                      <Badge tone="live"><Icon name="check" /> {hhmm(got.redeemedAt)}</Badge>
+                    ) : allowed === 0 ? (
+                      <Badge tone="neutral">Not for them</Badge>
+                    ) : used >= allowed ? (
+                      <Badge tone="live"><Icon name="check" /> {allowed > 1 ? `${used}/${allowed} · ` : ''}{last ? hhmm(last.redeemedAt) : ''}</Badge>
+                    ) : used > 0 ? (
+                      <Badge tone="magenta">{used}/{allowed} used</Badge>
                     ) : (
-                      <Badge tone="neutral">Not yet</Badge>
+                      <Badge tone="neutral">{allowed > 1 ? `0/${allowed}` : 'Not yet'}</Badge>
                     )}
                     <div className="es-row-actions">
-                      {got ? (
-                        <Button size="sm" variant="ghost" onClick={() => undo(got.id)}>Undo</Button>
-                      ) : (
-                        <Button size="sm" variant="secondary" disabled={a.status === 'cancelled'} onClick={() => redeem({ attendeeId: a.id })}>
+                      {last ? (
+                        <Button size="sm" variant="ghost" onClick={() => undo(last.id)}>Undo</Button>
+                      ) : null}
+                      {!cancelled && allowed > 0 && used < allowed ? (
+                        <Button size="sm" variant="secondary" onClick={() => redeem({ attendeeId: a.id })}>
                           Hand out
                         </Button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -372,19 +434,31 @@ function ScanResultCard({
   const name = result.attendee?.name;
   const diet = result.attendee?.diet && result.attendee.diet.toLowerCase() !== 'none' ? result.attendee.diet : '';
   const meal = mealName.toLowerCase();
+  const allowed = result.allowed ?? 1;
+  const count = allowed > 1 ? ` · ${result.used ?? 0} of ${allowed} used` : '';
 
   const view: { tone: 'ok' | 'stop' | 'warn'; icon: string; title: string; line: string } =
     result.result === 'ok'
-      ? { tone: 'ok', icon: 'check', title: name ?? 'OK', line: `Hand out ${meal} · ${result.redemption ? hhmm(result.redemption.redeemedAt) : ''}` }
+      ? { tone: 'ok', icon: 'check', title: name ?? 'OK', line: `Hand out ${meal}${count}` }
       : result.result === 'already'
-        ? { tone: 'stop', icon: 'x', title: name ?? 'Already collected', line: `Already took ${meal}${result.previous ? ` at ${hhmm(result.previous.redeemedAt)}` : ''}. Do not hand out again.` }
-        : result.result === 'cancelled'
-          ? { tone: 'stop', icon: 'x', title: name ?? 'Cancelled', line: 'This registration was cancelled.' }
-          : result.result === 'wrong_event'
-            ? { tone: 'warn', icon: 'info', title: 'Pass for another event', line: `This pass belongs to ${result.otherEventTitle ?? 'another event'}.` }
-            : result.result === 'unknown_meal'
-              ? { tone: 'warn', icon: 'info', title: 'Pick a meal', line: 'Choose the meal you are serving above.' }
-              : { tone: 'stop', icon: 'x', title: 'Unknown pass', line: 'This code is not in the attendee list of this event.' };
+        ? {
+            tone: 'stop',
+            icon: 'x',
+            title: name ?? 'Already used',
+            line:
+              allowed > 1
+                ? `All ${allowed} ${meal} coupons used${result.previous ? `, last at ${hhmm(result.previous.redeemedAt)}` : ''}. Do not hand out.`
+                : `Already took ${meal}${result.previous ? ` at ${hhmm(result.previous.redeemedAt)}` : ''}. Do not hand out again.`,
+          }
+        : result.result === 'not_eligible'
+          ? { tone: 'stop', icon: 'x', title: name ?? 'Not for this person', line: `The ${meal} coupon is not for this person.` }
+          : result.result === 'cancelled'
+            ? { tone: 'stop', icon: 'x', title: name ?? 'Cancelled', line: 'This registration was cancelled.' }
+            : result.result === 'wrong_event'
+              ? { tone: 'warn', icon: 'info', title: 'Pass for another event', line: `This pass belongs to ${result.otherEventTitle ?? 'another event'}.` }
+              : result.result === 'unknown_meal'
+                ? { tone: 'warn', icon: 'info', title: 'Pick a coupon', line: 'This coupon was removed. Choose the one you are handing out above.' }
+                : { tone: 'stop', icon: 'x', title: 'Unknown pass', line: 'This code is not in the attendee list of this event.' };
 
   return (
     <div className={`es-scan-result is-${view.tone}`} role="status" aria-live="polite">

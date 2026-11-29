@@ -168,12 +168,19 @@ export interface Attendee {
   starredSessionIds: string[];
 }
 
-/** A meal the organizers hand out once per attendee, e.g. breakfast or lunch. */
+/**
+ * A coupon the organizers set up, e.g. breakfast, lunch or 2 coffees.
+ * Each person it is for can use it `perPerson` times (1 when missing, in older data).
+ */
 export interface MealSlot {
   id: string;
   name: LocalizedText;
   startTime: string; // HH:mm
   endTime: string; // HH:mm
+  perPerson?: number;
+  /** 'all' (default) = every attendee; 'selected' = only `attendeeIds`. */
+  audience?: 'all' | 'selected';
+  attendeeIds?: string[];
 }
 
 /** One attendee collected one meal. Written when the organizer scans the attendee's meal pass QR. */
@@ -188,12 +195,15 @@ export interface MealRedemption {
 
 /** Answer of the meal scan endpoint: what the food counter should see. */
 export interface MealScanResult {
-  result: 'ok' | 'already' | 'not_found' | 'wrong_event' | 'cancelled' | 'unknown_meal';
+  result: 'ok' | 'already' | 'not_found' | 'wrong_event' | 'cancelled' | 'unknown_meal' | 'not_eligible';
   attendee?: Attendee;
   meal?: MealSlot;
   redemption?: MealRedemption;
-  /** When result is 'already': the earlier redemption of the same meal. */
+  /** When result is 'already': the last earlier redemption of the same coupon. */
   previous?: MealRedemption;
+  /** How many of this coupon the person has used (after this scan) and may use in total. */
+  used?: number;
+  allowed?: number;
   /** When result is 'wrong_event': the title of the event the pass belongs to. */
   otherEventTitle?: string;
   snapshot: EventSnapshot;
@@ -366,7 +376,7 @@ export interface EventSnapshot {
 }
 
 export interface LiveStreamPayload {
-  type: 'snapshot' | 'session_updated' | 'announcement_added' | 'blocks_updated' | 'question_updated' | 'event_updated' | 'meal_redeemed';
+  type: 'snapshot' | 'session_updated' | 'announcement_added' | 'blocks_updated' | 'question_updated' | 'event_updated' | 'meal_redeemed' | 'meals_updated';
   eventId: string;
   timestamp: string;
   data?: unknown;
