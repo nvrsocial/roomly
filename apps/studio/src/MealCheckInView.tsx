@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { EventSnapshot, MealScanResult } from '@eventscape/types';
 import { eventscapeApi, mealAllowance, mealRedemptionsOf, mealsOf } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
 import { Badge, Button, Icon, Segmented } from '@eventscape/ui';
+import jsQR from 'jsqr';
 import { CouponEditor } from './CouponEditor';
 
-// The browser's own QR reader (Chrome, Edge, Android). Not in TypeScript's DOM types yet.
+// The browser's own QR reader (BarcodeDetector). Not in TypeScript's DOM types yet.
 interface DetectedCode {
   rawValue: string;
 }
@@ -14,8 +15,40 @@ interface QrDetector {
 }
 type QrDetectorCtor = new (options: { formats: string[] }) => QrDetector;
 
-function getQrDetectorCtor(): QrDetectorCtor | null {
-  return (window as unknown as { BarcodeDetector?: QrDetectorCtor }).BarcodeDetector ?? null;
+type QrDetectorCtorWithFormats = QrDetectorCtor & { getSupportedFormats?: () => Promise<string[]> };
+
+/**
+ * Reads QR codes from the camera video. Uses the browser's own reader when it can read QR
+ * (Chrome on Android/macOS); Chrome and Edge on Windows have no such reader, so there jsQR
+ * (plain JavaScript) reads a downscaled frame drawn on a canvas.
+ */
+async function createQrReader(): Promise<QrDetector> {
+  const Native = (window as unknown as { BarcodeDetector?: QrDetectorCtorWithFormats }).BarcodeDetector;
+  if (Native) {
+    try {
+      const formats = (await Native.getSupportedFormats?.()) ?? [];
+      if (formats.includes('qr_code')) return new Native({ formats: ['qr_code'] });
+    } catch {
+      // fall back to jsQR
+    }
+  }
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  return {
+    async detect(source) {
+      const video = source as HTMLVideoElement;
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      if (!ctx || !w || !h) return [];
+      const scale = Math.min(1, 720 / Math.max(w, h));
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const found = jsQR(image.data, image.width, image.height, { inversionAttempts: 'attemptBoth' });
+      return found?.data ? [{ rawValue: found.data }] : [];
+    },
+  };
 }
 
 type CameraState = 'off' | 'starting' | 'on' | 'error';
@@ -91,7 +124,6 @@ export function MealCheckInView({
   const mealIdRef = useRef(meal?.id ?? '');
   mealIdRef.current = meal?.id ?? '';
 
-  const detectorCtor = useMemo(getQrDetectorCtor, []);
 
   const redeem = useCallback(
     async (payload: { code?: string; attendeeId?: string }) => {
@@ -157,19 +189,16 @@ export function MealCheckInView({
 
   // Read the video a few times per second while the camera is on.
   useEffect(() => {
-    if (camera !== 'on' || !detectorCtor) return;
-    let detector: QrDetector;
-    try {
-      detector = new detectorCtor({ formats: ['qr_code'] });
-    } catch {
-      setCameraError('This browser cannot read QR codes from the camera. Use Chrome or Edge, or type the code below.');
-      return;
-    }
+    if (camera !== 'on') return;
+    let detector: QrDetector | null = null;
     let stopped = false;
     let detecting = false;
+    void createQrReader().then((reader) => {
+      detector = reader;
+    });
     const timer = setInterval(async () => {
       const video = videoRef.current;
-      if (stopped || detecting || busyRef.current || !video || video.readyState < 2) return;
+      if (stopped || detecting || !detector || busyRef.current || !video || video.readyState < 2) return;
       detecting = true;
       try {
         const codes = await detector.detect(video);
@@ -194,7 +223,7 @@ export function MealCheckInView({
       stopped = true;
       clearInterval(timer);
     };
-  }, [camera, detectorCtor, redeem]);
+  }, [camera, redeem]);
 
   const changeMeal = (id: string) => {
     setMealId(id);
@@ -311,19 +340,13 @@ export function MealCheckInView({
             ) : (
               <div className="es-scanner-idle">
                 <Icon name="camera" />
-                {detectorCtor ? (
-                  <>
-                    <p>
-                      Point the camera at the QR on the participant's Coupons tab.{' '}
-                      {(meal.perPerson ?? 1) > 1 ? `Each person can use ${loc(meal.name)} ${meal.perPerson}×.` : `Each person gets one ${loc(meal.name).toLowerCase()}.`}
-                    </p>
-                    <Button onClick={startCamera} disabled={camera === 'starting'}>
-                      <Icon name="camera" /> {camera === 'starting' ? 'Starting…' : 'Start camera'}
-                    </Button>
-                  </>
-                ) : (
-                  <p>This browser cannot read QR codes from the camera. Use Chrome or Edge, or type the code below.</p>
-                )}
+                <p>
+                  Point the camera at the QR on the participant's Coupons tab.{' '}
+                  {(meal.perPerson ?? 1) > 1 ? `Each person can use ${loc(meal.name)} ${meal.perPerson}×.` : `Each person gets one ${loc(meal.name).toLowerCase()}.`}
+                </p>
+                <Button onClick={startCamera} disabled={camera === 'starting'}>
+                  <Icon name="camera" /> {camera === 'starting' ? 'Starting…' : 'Start camera'}
+                </Button>
               </div>
             )}
           </div>
