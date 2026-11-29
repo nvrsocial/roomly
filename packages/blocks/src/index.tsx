@@ -25,7 +25,8 @@ export interface BlockCatalogItem {
   defaultTitle: { en: string; sk: string; de: string };
 }
 
-export { DESIGN_TOKENS, EventDesignScope, cleanDesignTokens, scopeCss } from './design';
+import { sanitizeSectionHtml } from './design';
+export { DESIGN_TOKENS, EventDesignScope, cleanDesignTokens, sanitizeSectionHtml, scopeCss } from './design';
 
 /**
  * Block kinds removed from the product: "Happening now / Up next" and "Agenda preview" only
@@ -138,10 +139,10 @@ export const BLOCK_CATALOG: BlockCatalogItem[] = [
   },
   {
     kind: 'custom',
-    name: 'Custom Note',
+    name: 'Free section',
     category: 'info',
-    description: 'Free-form announcement or custom content block',
-    defaultTitle: { en: 'Important Note', sk: 'Dôležitá poznámka', de: 'Wichtiger Hinweis' },
+    description: 'Anything the AI designs: photos, banners, text (ask in “Design with AI”)',
+    defaultTitle: { en: 'Free section', sk: 'Voľná sekcia', de: 'Freier Abschnitt' },
   },
 ];
 
@@ -827,6 +828,12 @@ export function SingleBlockRenderer({
     );
   }
 
+  // Free section (option C): HTML written by the Site Builder AI, sanitized before it is shown.
+  // No card around it, so the section controls its own look. Older custom blocks only have `body`.
+  if (block.kind === 'custom' && typeof blockContent.html === 'string' && blockContent.html.trim()) {
+    return <FreeSection html={blockContent.html} />;
+  }
+
   return (
     <Card>
       <SectionHeading title={title} />
@@ -835,4 +842,9 @@ export function SingleBlockRenderer({
       </div>
     </Card>
   );
+}
+
+function FreeSection({ html }: { html: string }) {
+  const safe = React.useMemo(() => sanitizeSectionHtml(html), [html]);
+  return <div className="ev-section" dangerouslySetInnerHTML={{ __html: safe }} />;
 }

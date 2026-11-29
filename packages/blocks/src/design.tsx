@@ -141,3 +141,63 @@ export function EventDesignScope({
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Free sections (option C): the AI writes the HTML of a "custom" block. Before it is shown it
+// goes through an allow-list sanitizer: no scripts, event handlers, frames, forms or
+// javascript: links; images only from https or inline data; no fixed positioning.
+// ---------------------------------------------------------------------------
+const SECTION_TAGS = new Set([
+  'section', 'div', 'p', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'strong', 'b', 'em', 'i', 'u', 'small', 'br', 'hr',
+  'ul', 'ol', 'li', 'a', 'img', 'figure', 'figcaption', 'blockquote', 'picture', 'source',
+]);
+const SECTION_ATTRS = new Set(['style', 'class', 'href', 'src', 'srcset', 'alt', 'title', 'target', 'rel', 'width', 'height', 'loading']);
+
+function cleanStyle(style: string): string {
+  return style
+    .replace(/javascript:|expression\s*\(|@import/gi, '')
+    .replace(/position\s*:\s*(fixed|sticky)/gi, 'position: relative');
+}
+
+function safeUrl(url: string, forImage: boolean): boolean {
+  const u = url.trim().toLowerCase();
+  if (forImage) return u.startsWith('https://') || u.startsWith('data:image/');
+  return u.startsWith('https://') || u.startsWith('http://') || u.startsWith('mailto:') || u.startsWith('tel:') || u.startsWith('#');
+}
+
+/** Returns HTML that keeps only safe tags/attributes (needs the browser's DOMParser). */
+export function sanitizeSectionHtml(html: string): string {
+  if (typeof DOMParser === 'undefined') return '';
+  const doc = new DOMParser().parseFromString(`<div>${String(html || '').slice(0, 40000)}</div>`, 'text/html');
+  const root = doc.body.firstElementChild as HTMLElement | null;
+  if (!root) return '';
+  const walk = (el: Element) => {
+    for (const child of Array.from(el.children)) {
+      const tag = child.tagName.toLowerCase();
+      if (!SECTION_TAGS.has(tag)) {
+        // drop dangerous elements entirely, unwrap unknown harmless ones
+        if (['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'select', 'link', 'meta', 'svg', 'math', 'video', 'audio'].includes(tag)) child.remove();
+        else {
+          walk(child);
+          child.replaceWith(...Array.from(child.childNodes));
+        }
+        continue;
+      }
+      for (const attr of Array.from(child.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (!SECTION_ATTRS.has(name)) child.removeAttribute(attr.name);
+        else if (name === 'style') child.setAttribute('style', cleanStyle(attr.value));
+        else if ((name === 'href' || name === 'src' || name === 'srcset') && !safeUrl(attr.value.split(/\s+/)[0] || '', name !== 'href')) child.removeAttribute(attr.name);
+      }
+      if (tag === 'a') {
+        child.setAttribute('target', '_blank');
+        child.setAttribute('rel', 'noopener noreferrer');
+      }
+      // no lazy loading: it never fires inside the transformed phone scroller, and sections have few images
+      if (tag === 'img') child.removeAttribute('loading');
+      walk(child);
+    }
+  };
+  walk(root);
+  return root.innerHTML;
+}

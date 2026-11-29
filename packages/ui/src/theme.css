@@ -96,6 +96,11 @@
 .ev-site button, .ev-site input, .ev-site textarea, .ev-site select { font-family: inherit; }
 /* A block that renders nothing (e.g. no announcements yet) must not leave a gap */
 .ev-block:empty { display: none; }
+/* Free sections written by the Site Builder AI (option C) */
+.ev-section { border-radius: var(--dt-radius-lg); overflow: hidden; color: var(--dt-text); overflow-wrap: anywhere; }
+.ev-section img { display: block; max-width: 100%; height: auto; }
+.ev-section a { color: var(--dt-magenta-light); }
+.ev-section :where(h1, h2, h3, h4, p) { margin: 0 0 8px; }
 
 /* Site Builder preview: blocks can be picked and dragged */
 .ev-block-edit { position: relative; border-radius: var(--dt-radius-lg); cursor: pointer; outline: 2px solid transparent; outline-offset: 3px; transition: outline-color 0.15s; }

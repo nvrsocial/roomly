@@ -15,7 +15,9 @@ interface AiTurn {
 }
 
 const AI_EXAMPLES = [
+  'Find a photo of a frog on the internet and put it at the bottom with a funny caption',
   'Calm jungle theme: dark green, rounded cards, a frog photo in the header',
+  'Add a sponsor banner at the top: "Powered by T-Systems", magenta gradient',
   'Make it look like a premium night conference: black, gold accent, serif headings',
   'Move FAQ above the rooms and hide the feedback block',
   'Softer and friendlier: pastel colours, bigger corners, rounded font',
@@ -527,7 +529,20 @@ export function SiteBuilderView({
                   </div>
                 ) : null}
 
-                {selected.kind === 'custom' || selected.kind === 'contacts' ? (
+                {selected.kind === 'custom' && typeof selectedContent.html === 'string' ? (
+                  <>
+                    <textarea
+                      rows={6}
+                      value={String(selectedContent.html)}
+                      onChange={(e) => updateSelectedContentField('html', e.target.value)}
+                      placeholder="Section HTML"
+                      style={{ ...inputStyle, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: '0.72rem' }}
+                    />
+                    <span style={{ fontSize: '0.72rem', color: 'var(--dt-text-muted)' }}>
+                      Made by the AI. Easier: pick it in the phone and ask the AI to change it.
+                    </span>
+                  </>
+                ) : selected.kind === 'custom' || selected.kind === 'contacts' ? (
                   <textarea
                     rows={2}
                     value={String(selectedContent.body || selectedContent.desk || '')}

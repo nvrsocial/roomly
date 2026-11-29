@@ -1239,6 +1239,31 @@ function sanitizeEventCss(css) {
     .replace(/javascript:/gi, '');
 }
 
+/** First line of defence for AI-written section HTML (the browser sanitizes again with an allow-list). */
+function sanitizeSectionHtmlServer(html) {
+  return String(html || '')
+    .slice(0, 40000)
+    .replace(/<\s*(script|style|iframe|object|embed|form|link|meta)[\s\S]*?(<\/\s*\1\s*>|\/?>)/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+/** Replaces every photo:<query> (in src="…" or url('…')) with a real photo URL found online. */
+async function resolvePhotoRefs(html) {
+  const re = /photo:([^"')<>]+)/gi;
+  const queries = [...new Set([...String(html).matchAll(re)].map((m) => m[1].trim()))].slice(0, 6);
+  if (!queries.length) return { html, missing: [] };
+  const urls = await Promise.all(queries.map((q) => findPhotoUrl(q)));
+  const map = new Map(queries.map((q, i) => [q, urls[i]]));
+  const fallback =
+    'data:image/svg+xml,' +
+    encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700"><rect width="1200" height="700" fill="#2b2f36"/></svg>');
+  return {
+    html: String(html).replace(re, (m, q) => map.get(q.trim()) || fallback),
+    missing: queries.filter((q) => !map.get(q)),
+  };
+}
+
 function summarizeBlocksForDesign(blocks, lang = 'en') {
   return [...blocks]
     .sort((a, b) => a.position - b.position)
@@ -1246,7 +1271,7 @@ function summarizeBlocksForDesign(blocks, lang = 'en') {
       const content = (b.content && (b.content[lang] || b.content.en)) || {};
       const fields = {};
       for (const [k, v] of Object.entries(content)) {
-        if (typeof v === 'string') fields[k] = v.slice(0, 160);
+        if (typeof v === 'string') fields[k] = b.kind === 'custom' && k === 'html' ? v.slice(0, 6000) : v.slice(0, 160);
         else if (Array.isArray(v)) fields[k] = `[${v.length} items]`;
       }
       return { id: b.id, kind: b.kind, title: b.title, enabled: b.enabled, position: b.position, fields };
@@ -1275,6 +1300,42 @@ function applyDesignProposal(baseTheme, baseBlocks, out, selectedBlockId) {
   if (typeof out.mode === 'string' && (out.mode === 'light' || out.mode === 'dark')) theme.mode = out.mode;
 
   let blocks = baseBlocks.map((b) => ({ ...b }));
+
+  // Option C: free sections ("custom" blocks with AI-written HTML) may be added, rewritten, removed.
+  if (Array.isArray(out.removeBlocks)) {
+    for (const id of out.removeBlocks) {
+      const blk = blocks.find((b) => b.id === id);
+      if (blk && blk.kind === 'custom' && (!selectedBlockId || id === selectedBlockId)) blocks = blocks.filter((b) => b.id !== id);
+    }
+  }
+  if (Array.isArray(out.addSections)) {
+    const anchor = selectedBlockId ? blocks.find((b) => b.id === selectedBlockId) : null;
+    out.addSections.slice(0, 4).forEach((sec, n) => {
+      if (!sec || typeof sec.html !== 'string' || !sec.html.trim()) return;
+      const html = sanitizeSectionHtmlServer(sec.html);
+      const title = { en: 'Section', sk: 'Sekcia', de: 'Abschnitt' };
+      if (sec.title && typeof sec.title === 'object') for (const l of ['en', 'sk', 'de']) if (typeof sec.title[l] === 'string' && sec.title[l].trim()) title[l] = sec.title[l].trim().slice(0, 80);
+      const position =
+        typeof sec.position === 'number' && Number.isFinite(sec.position)
+          ? sec.position - 0.5 + n * 0.01
+          : anchor
+          ? anchor.position + 0.5 + n * 0.01
+          : blocks.length + n;
+      blocks.push({
+        id: `blk-section-${Date.now().toString(36)}-${n}`,
+        eventId: blocks[0]?.eventId,
+        kind: 'custom',
+        position,
+        enabled: true,
+        visibleIn: ['before', 'during', 'after'],
+        audience: 'all',
+        title,
+        config: { madeBy: 'ai' },
+        content: { en: { html }, sk: { html }, de: { html } },
+      });
+    });
+  }
+
   if (Array.isArray(out.blocks)) {
     for (const patch of out.blocks) {
       if (!patch || typeof patch.id !== 'string') continue;
@@ -1294,8 +1355,10 @@ function applyDesignProposal(baseTheme, baseBlocks, out, selectedBlockId) {
           if (!next || typeof next !== 'object') continue;
           const cur = { ...(content[l] || content.en || {}) };
           for (const [k, v] of Object.entries(next)) {
+            // free sections: the AI may rewrite their whole HTML
+            if (blk.kind === 'custom' && k === 'html' && typeof v === 'string') cur.html = sanitizeSectionHtmlServer(v);
             // only existing text fields: the live structure of a block stays as it is
-            if (typeof cur[k] === 'string' && typeof v === 'string') cur[k] = v.slice(0, 2000);
+            else if (typeof cur[k] === 'string' && typeof v === 'string') cur[k] = v.slice(0, 2000);
           }
           content[l] = cur;
         }
@@ -1316,15 +1379,25 @@ async function designEventWithLlm(snap, { prompt, selectedBlockId, draft, lang }
   const systemPrompt =
     `You are the design assistant of Roomly, a Deutsche Telekom event guide. You restyle ONE event's mobile participant site ` +
     `(a phone web app) from the organizer's request. The site is a list of LIVE blocks (schedule, announcements, rooms...) — ` +
-    `you may restyle them, reorder, hide/show them and edit their existing text fields, but you NEVER add new blocks, change ` +
-    `a block's kind or invent data (times, rooms, Wi-Fi codes).\n` +
+    `you may restyle them, reorder, hide/show them and edit their existing text fields, but you never change a live block's kind ` +
+    `or invent data (times, rooms, Wi-Fi codes). For anything NEW (a photo, banner, gallery, quote, promo, illustration...) add a FREE ` +
+    `SECTION: a block of your own HTML. Free sections are static: never put schedules or live data in them.\n` +
     `Reply ONLY with one JSON object:\n` +
-    `{"summary": string (one short sentence, the organizer's language), "changes": string[] (2-6 short bullets),` +
+    `{"summary": string (one short sentence), "changes": string[] (2-6 short bullets),` +
     ` "designTokens"?: {"--token": "value" | ""}, "designFont"?: string (Google Fonts family or "" to reset),` +
     ` "customCss"?: string (the COMPLETE event CSS — it replaces the previous one; keep rules you still need),` +
     ` "coverImageQuery"?: string (short English photo search, e.g. "green tree frog", for the event header background; "none" removes it),` +
     ` "mode"?: "light"|"dark",` +
-    ` "blocks"?: [{"id": string, "enabled"?: boolean, "position"?: number, "title"?: {"en"?,"sk"?,"de"?}, "content"?: {"en"?: {field: text}, "sk"?: {...}, "de"?: {...}}}]}\n` +
+    ` "blocks"?: [{"id": string, "enabled"?: boolean, "position"?: number, "title"?: {"en"?,"sk"?,"de"?}, "content"?: {"en"?: {field: text}, "sk"?: {...}, "de"?: {...}}}],` +
+    ` "addSections"?: [{"position"?: number, "title": {"en","sk","de"}, "html": string}], "removeBlocks"?: string[] (ids of free sections only)}\n` +
+    `FREE SECTION HTML: one self-contained <section> for a ~360px wide phone, inline style attributes only (no <style>, no classes ` +
+    `needed), colours via the tokens, e.g. style="background:var(--dt-bg-card);color:var(--dt-text);border-radius:var(--dt-radius-lg);padding:16px". ` +
+    `Allowed tags: section, div, p, span, h2-h4, strong, em, small, br, hr, ul, ol, li, a, img, figure, figcaption, blockquote. ` +
+    `PHOTOS: never invent image URLs — write src="photo:<short English search, e.g. green tree frog on a leaf>" (or url('photo:...') ` +
+    `in a style) and the server inserts a real openly licensed photo. Images: style="width:100%;height:auto;display:block;border-radius:12px". ` +
+    `LANGUAGE: write "summary", "changes" and any new section text in the SAME language as the REQUEST (English request → English). ` +
+    `To change an existing free section, send its full new HTML in blocks[].content.en.html. ` +
+    `"position" of a new section = index it should take (0 = top); without it, the section goes right after the picked block or at the end.\n` +
     `Design tokens you may set (CSS custom properties, defaults in brackets):\n` +
     Object.entries(DESIGN_TOKENS).map(([k, v]) => `  ${k}: ${v}`).join('\n') +
     `\nCSS hooks (selectors are scoped to this event automatically): .ev-site (the whole site), header (top bar), nav (bottom tab bar), ` +
@@ -1338,7 +1411,8 @@ async function designEventWithLlm(snap, { prompt, selectedBlockId, draft, lang }
     `Rules: prefer tokens over CSS; keep text readable (contrast >= 4.5:1); keep it mobile-first; never use position:fixed, ` +
     `@import or external URLs in CSS (photos only via coverImageQuery); "position" means the new index in the list (0 = top). ` +
     (selected
-      ? `The organizer PICKED block "${selected.id}" (${selected.kind}): change only this block — its title/text, or CSS targeting [data-block-id="${selected.id}"] — and nothing else.`
+      ? `The organizer PICKED block "${selected.id}" (${selected.kind}): change only this block — its title/text` +
+        `${selected.kind === 'custom' ? ' or its HTML' : ''}, or CSS targeting [data-block-id="${selected.id}"] — or add a free section right after it. Nothing else.`
       : `No block is picked: changes may apply to the whole site.`);
 
   const userPrompt =
@@ -1356,6 +1430,17 @@ async function designEventWithLlm(snap, { prompt, selectedBlockId, draft, lang }
   if (!out || typeof out !== 'object') return null;
 
   const applied = applyDesignProposal(baseTheme, baseBlocks, out, selectedBlockId);
+  // free sections: photo:<query> → a real photo found online
+  for (const blk of applied.blocks) {
+    if (blk.kind !== 'custom') continue;
+    for (const l of ['en', 'sk', 'de']) {
+      const html = blk.content?.[l]?.html;
+      if (typeof html !== 'string' || !/photo:/i.test(html)) continue;
+      const { html: resolved, missing } = await resolvePhotoRefs(html);
+      blk.content = { ...blk.content, [l]: { ...blk.content[l], html: resolved } };
+      if (l === 'en') for (const q of missing) applied.changes.push(`No photo found for "${q}"`);
+    }
+  }
   if (typeof out.coverImageQuery === 'string' && out.coverImageQuery.trim()) {
     if (out.coverImageQuery.trim().toLowerCase() === 'none') delete applied.theme.coverImageUrl;
     else {
