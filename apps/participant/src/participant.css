@@ -1,0 +1,69 @@
+/* Desktop: the participant site inside a phone, with a short note beside it. */
+.pp-stage {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 420px) auto;
+  justify-content: center;
+  align-items: center;
+  gap: 72px;
+  padding: 32px 24px;
+  background: var(--dt-bg);
+}
+.pp-intro h1 { margin: 0 0 12px; font-size: 40px; line-height: 1.05; font-weight: 800; letter-spacing: -0.03em; }
+.pp-intro p { margin: 0 0 18px; color: var(--dt-text-secondary); font-size: 1rem; max-width: 46ch; }
+.pp-intro ol { margin: 0 0 22px; padding-left: 20px; display: grid; gap: 8px; color: var(--dt-text-secondary); }
+.pp-intro b { color: var(--dt-text); }
+.pp-studio-link { font-weight: 700; color: var(--dt-magenta-light); text-decoration: none; }
+.pp-studio-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.pp-phone {
+  width: 380px;
+  height: min(800px, calc(100vh - 48px));
+  padding: 10px;
+  border-radius: 48px;
+  background: #111;
+  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.35), 0 0 0 1px #2a2a2a inset;
+  display: flex;
+  flex-direction: column;
+}
+.pp-phone-status { display: flex; justify-content: space-between; align-items: center; padding: 6px 24px 8px; color: #f4f4f4; font-size: 12px; font-weight: 600; }
+.pp-notch { width: 90px; height: 22px; border-radius: 999px; background: #000; }
+/* The screen does not scroll: with transform it holds the app's fixed tab bar and dialogs in place.
+   The inner layer scrolls, so the app's sticky header still sticks. */
+.pp-phone-screen {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 36px;
+  background: var(--dt-bg);
+  transform: translateZ(0);
+}
+.pp-phone-scroll { height: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
+/* Pages inside the phone use the screen's height, not the browser window's */
+.pp-phone-scroll > div { min-height: 100% !important; }
+
+@media (max-width: 1080px) {
+  .pp-stage { grid-template-columns: auto; }
+  .pp-intro { display: none; }
+}
+
+/* ---------- App header: one row ---------- */
+.pp-header {
+  max-width: 980px; margin: 0 auto; padding: 10px 16px;
+  display: flex; align-items: center; gap: 10px;
+}
+.pp-header-title { font-weight: 800; font-size: 0.96rem; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-header-status { margin-top: 2px; font-size: 0.72rem; font-weight: 700; }
+/* Small square-ish controls on the right: Wi-Fi icon and the language dropdown */
+.pp-header-btn {
+  position: relative; flex: none; height: 30px; min-width: 30px; padding: 0 8px; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border: 1px solid var(--dt-border-strong); border-radius: 8px; background: var(--dt-bg-elevated);
+  color: var(--dt-text-secondary); font: inherit; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+.pp-header-btn:hover { color: var(--dt-text); border-color: var(--dt-text-muted); }
+.pp-header-btn.is-on { background: var(--dt-magenta); border-color: var(--dt-magenta); color: #fff; }
+.pp-header-btn:focus-within { outline: 2px solid var(--dt-magenta); outline-offset: 2px; }
+/* The native select covers the whole pill (invisible), so tapping it opens the phone's own picker */
+.pp-lang select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }

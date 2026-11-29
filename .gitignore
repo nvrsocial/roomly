@@ -1,26 +1,19 @@
-HELP.md
-target/
-.mvn/wrapper/maven-wrapper.jar
-!**/src/main/**/target/
-!**/src/test/**/target/
-
-### IntelliJ IDEA ###
-.idea
-*.iws
-*.iml
-*.ipr
-
-### VS Code ###
-.vscode/
-
-### Mac ###
-.DS_Store
-
-### Environment / secrets ###
+# Secrets & local environment overrides (NEVER commit real keys to GitHub)
 .env
 .env.*
 !.env.example
-*.env
-application-local.properties
-application-local.yml
-application-local.yaml
+
+# Dependencies & build outputs
+node_modules/
+dist/
+target/
+*.log
+
+# IDE settings (personal, per machine)
+.idea/
+*.iml
+
+# Local JSON dev database (contains test events & settings)
+services/.data/
+# Playwright CLI output (may contain credentials)
+.playwright-cli/

@@ -1,35 +1,52 @@
 services:
   postgres:
-    image: postgres:17
+    image: pgvector/pgvector:pg17
     environment:
-      POSTGRES_DB: roomly
-      POSTGRES_USER: roomly
-      POSTGRES_PASSWORD: roomly
+      POSTGRES_DB: eventscape
+      POSTGRES_USER: eventscape
+      POSTGRES_PASSWORD: eventscape_dev
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U roomly -d roomly"]
+      test: ["CMD-SHELL", "pg_isready -U eventscape"]
       interval: 5s
-      timeout: 3s
+      timeout: 5s
       retries: 10
 
-  app:
-    build: .
-    profiles: ["app"]
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: eventscape
+      MINIO_ROOT_PASSWORD: eventscape_minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  backend:
+    build:
+      context: ./backend
     depends_on:
       postgres:
         condition: service_healthy
-    env_file:
-      - path: .env
-        required: false
     environment:
-      DB_URL: jdbc:postgresql://postgres:5432/roomly
-      DB_USERNAME: roomly
-      DB_PASSWORD: roomly
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/eventscape
+      SPRING_DATASOURCE_USERNAME: eventscape
+      SPRING_DATASOURCE_PASSWORD: eventscape_dev
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
       - "8080:8080"
 
 volumes:
   pgdata:
+  miniodata:

@@ -1,0 +1,8 @@
+{
+  "name": "EventScape — Deutsche Telekom Digital Event Experience",
+  "short_name": "EventScape",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07070c",
+  "theme_color": "#e20074"
+}
