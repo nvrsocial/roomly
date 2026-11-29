@@ -20,12 +20,12 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [aiTools()], // /tools/search, /tools/read, /tools/screenshot for the AI pipeline
     server: {
-      port: 5173,
+      port: 5176,
       proxy: {
         '/api': 'http://localhost:8080', // future Spring sitebuilder endpoints
         '/ai': aiProxy,
       },
     },
-    preview: { port: 5173, proxy: { '/ai': aiProxy } },
+    preview: { port: 5176, proxy: { '/ai': aiProxy } },
   };
 });
