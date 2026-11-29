@@ -11,7 +11,7 @@ import {
   LanguageSwitcher,
   ThemeSwitcher,
 } from '@eventscape/ui';
-import { BlockListRenderer } from '@eventscape/blocks';
+import { BlockListRenderer, EventDesignScope } from '@eventscape/blocks';
 import { AuthGate } from './AuthGate';
 import { AgendaView } from './AgendaView';
 import { MaterialsView } from './MaterialsView';
@@ -126,7 +126,9 @@ function ParticipantShell({
   ];
 
   return (
-    <div
+    // The event's own design (colours, font, CSS from the Site Builder) applies to this site only.
+    <EventDesignScope
+      theme={activeSnapshot.event.theme}
       style={
         tab === 'ask'
           ? // Ask AI is one white surface from the header line to the tab bar line (no card in a card).
@@ -376,7 +378,7 @@ function ParticipantShell({
           onClose={() => setSelectedSession(null)}
         />
       ) : null}
-    </div>
+    </EventDesignScope>
   );
 }
 

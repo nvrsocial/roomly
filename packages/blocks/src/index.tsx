@@ -25,6 +25,8 @@ export interface BlockCatalogItem {
   defaultTitle: { en: string; sk: string; de: string };
 }
 
+export { DESIGN_TOKENS, EventDesignScope, cleanDesignTokens, scopeCss } from './design';
+
 /**
  * Block kinds removed from the product: "Happening now / Up next" and "Agenda preview" only
  * repeated the Agenda tab; "Travel & International" was not wanted. They are no longer offered
@@ -156,14 +158,19 @@ export function BlockListRenderer({
   phaseOverride,
   callbacks = {},
   compact = false,
+  editor,
 }: {
   snapshot: EventSnapshot;
   phaseOverride?: EventPhase;
   callbacks?: BlockRenderCallbacks;
   compact?: boolean;
+  /** Site Builder preview only: click picks a block, drag & drop reorders. */
+  editor?: BlockEditorHooks;
 }) {
   const { lang } = useI18n();
   const phase = phaseOverride ?? snapshot.event.phase;
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
 
   // Home: everything except blocks that live in the Agenda tab.
   const visibleBlocks = [...snapshot.blocks]
@@ -171,19 +178,80 @@ export function BlockListRenderer({
     .sort((a, b) => a.position - b.position);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 12 : 16 }}>
-      {visibleBlocks.map((block) => (
-        <SingleBlockRenderer
-          key={block.id}
-          block={block}
-          snapshot={snapshot}
-          lang={lang}
-          callbacks={callbacks}
-          compact={compact}
-        />
-      ))}
+    <div className="ev-blocks" style={{ display: 'flex', flexDirection: 'column', gap: compact ? 12 : 16 }}>
+      {visibleBlocks.map((block) => {
+        const inner = (
+          <SingleBlockRenderer
+            block={block}
+            snapshot={snapshot}
+            lang={lang}
+            callbacks={callbacks}
+            compact={compact}
+          />
+        );
+        // Every block gets stable hooks (.ev-block-<kind>, data-block-id) so event CSS can target it.
+        if (!editor) {
+          return (
+            <div key={block.id} className={`ev-block ev-block-${block.kind}`} data-block-id={block.id}>
+              {inner}
+            </div>
+          );
+        }
+        const classes = [
+          'ev-block',
+          `ev-block-${block.kind}`,
+          'ev-block-edit',
+          editor.selectedId === block.id ? 'is-selected' : '',
+          dragId === block.id ? 'is-dragging' : '',
+          overId === block.id && dragId && dragId !== block.id ? 'is-drop-target' : '',
+        ].join(' ');
+        return (
+          <div
+            key={block.id}
+            className={classes}
+            data-block-id={block.id}
+            draggable
+            onClickCapture={(e) => {
+              // In the builder a click selects the block instead of pressing its buttons/links.
+              e.preventDefault();
+              e.stopPropagation();
+              editor.onSelect(block.id);
+            }}
+            onDragStart={(e) => {
+              setDragId(block.id);
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', block.id);
+            }}
+            onDragOver={(e) => {
+              if (!dragId) return;
+              e.preventDefault();
+              setOverId(block.id);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragId && dragId !== block.id) editor.onMove(dragId, block.id);
+              setDragId(null);
+              setOverId(null);
+            }}
+            onDragEnd={() => {
+              setDragId(null);
+              setOverId(null);
+            }}
+          >
+            <span className="ev-block-tag">{pickLocalized(block.title, lang) || block.kind}</span>
+            {inner}
+          </div>
+        );
+      })}
     </div>
   );
+}
+
+export interface BlockEditorHooks {
+  selectedId?: string;
+  onSelect: (blockId: string) => void;
+  /** Move `blockId` so it sits right before `beforeId`. */
+  onMove: (blockId: string, beforeId: string) => void;
 }
 
 /** The blocks shown in the participant's Agenda tab (see AGENDA_TAB_BLOCK_KINDS), e.g. Food & Coffee. */
@@ -196,7 +264,9 @@ export function AgendaTabBlocks({ snapshot }: { snapshot: EventSnapshot }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {blocks.map((block) => (
-        <SingleBlockRenderer key={block.id} block={block} snapshot={snapshot} lang={lang} callbacks={{}} compact />
+        <div key={block.id} className={`ev-block ev-block-${block.kind}`} data-block-id={block.id}>
+          <SingleBlockRenderer block={block} snapshot={snapshot} lang={lang} callbacks={{}} compact />
+        </div>
       ))}
     </div>
   );
@@ -296,7 +366,8 @@ export function SingleBlockRenderer({
         className="dt-network-dots dt-hero"
         style={{
           background: snapshot.event.theme?.coverImageUrl
-            ? `linear-gradient(135deg, rgba(10,10,16,0.82), rgba(74,0,40,0.72)), url(${snapshot.event.theme.coverImageUrl}) center/cover`
+            ? // neutral shade (works with any event design) so the white header text stays readable on the photo
+              `linear-gradient(180deg, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0.62) 100%), url(${snapshot.event.theme.coverImageUrl}) center/cover`
             : 'var(--dt-hero-bg)',
           border: '1px solid transparent',
           borderRadius: 'var(--dt-radius-lg)',

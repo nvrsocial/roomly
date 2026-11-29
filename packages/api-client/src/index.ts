@@ -9,6 +9,7 @@ import type {
   EventPhase,
   EventRecord,
   EventSnapshot,
+  EventTheme,
   FeedbackSubmission,
   ImportPreviewRow,
   Language,
@@ -73,7 +74,31 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** What the Site Builder AI proposes for one event. Nothing is saved until Studio applies it. */
+export interface DesignProposal {
+  summary: string;
+  changes: string[];
+  theme: EventTheme;
+  blocks: SiteBlock[];
+  model?: string;
+}
+
 export const eventscapeApi = {
+  /** Site Builder AI: restyle the event's participant site from a prompt (needs the dev-api + an AI model). */
+  async designWithAi(
+    eventId: string,
+    body: { prompt: string; selectedBlockId?: string; draft?: { theme: EventTheme; blocks: SiteBlock[] }; lang?: Language }
+  ): Promise<DesignProposal> {
+    const res = await fetch(`/api/events/${eventId}/design/ai`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || `The AI request failed (HTTP ${res.status})`);
+    return data as DesignProposal;
+  },
+
   async listEvents(): Promise<EventSnapshot[]> {
     try {
       const data = await apiFetch<EventSnapshot[]>('/api/events');

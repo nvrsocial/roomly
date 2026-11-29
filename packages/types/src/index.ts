@@ -48,7 +48,12 @@ export interface EventTheme {
   logoText?: string;
   logoImageUrl?: string;
   coverImageUrl?: string;
+  /** Extra CSS for this event's participant site; scoped to `.ev-site` before it is applied. */
   customCss?: string;
+  /** Design-token overrides for this event (CSS custom property → value), e.g. { '--dt-bg': '#0f2a1d' }. */
+  designTokens?: Record<string, string>;
+  /** Google Fonts family loaded for this event's site, e.g. 'Fredoka'. */
+  designFont?: string;
 }
 
 export interface Room {

@@ -169,6 +169,7 @@ export function Card({
 }) {
   return (
     <div
+      className="dt-card"
       onClick={onClick}
       style={{
         background: 'var(--dt-bg-card)',

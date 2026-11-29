@@ -86,6 +86,30 @@
   box-sizing: border-box;
 }
 
+/* One event's participant site (see EventDesignScope in packages/blocks). Re-declares the
+   base look so the event's design tokens (set on this element) take effect inside it. */
+.ev-site {
+  font-family: var(--dt-font-sans);
+  background: var(--dt-bg);
+  color: var(--dt-text);
+}
+.ev-site button, .ev-site input, .ev-site textarea, .ev-site select { font-family: inherit; }
+/* A block that renders nothing (e.g. no announcements yet) must not leave a gap */
+.ev-block:empty { display: none; }
+
+/* Site Builder preview: blocks can be picked and dragged */
+.ev-block-edit { position: relative; border-radius: var(--dt-radius-lg); cursor: pointer; outline: 2px solid transparent; outline-offset: 3px; transition: outline-color 0.15s; }
+.ev-block-edit:hover { outline-color: color-mix(in srgb, var(--dt-magenta) 45%, transparent); }
+.ev-block-edit.is-selected { outline-color: var(--dt-magenta); }
+.ev-block-edit.is-drop-target { box-shadow: 0 -4px 0 0 var(--dt-magenta); }
+.ev-block-edit.is-dragging { opacity: 0.4; }
+.ev-block-edit .ev-block-tag {
+  position: absolute; top: -10px; left: 8px; z-index: 2; display: none;
+  padding: 1px 8px; border-radius: 999px; background: var(--dt-magenta); color: #fff;
+  font: 700 10px/16px system-ui, sans-serif; letter-spacing: 0.02em; pointer-events: none;
+}
+.ev-block-edit:hover .ev-block-tag, .ev-block-edit.is-selected .ev-block-tag { display: block; }
+
 body {
   margin: 0;
   font-family: var(--dt-font-sans);

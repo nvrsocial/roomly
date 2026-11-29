@@ -1123,6 +1123,256 @@ async function callLlmJson({ systemPrompt, userPrompt, technicianModel }) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Real photos for AI designs (port of web-builder/src/photos.ts, server side).
+// The model never invents image URLs: it writes a short search query and we find an openly
+// licensed photo on Openverse, then Wikimedia Commons (no API key needed).
+// ---------------------------------------------------------------------------
+const photoCache = new Map();
+const PHOTO_STOPWORDS = new Set(['the', 'and', 'with', 'for', 'from', 'into', 'over', 'under', 'near', 'photo', 'image', 'picture', 'of', 'at', 'on', 'in', 'a', 'an']);
+
+async function searchOpenversePhotos(query) {
+  const params = new URLSearchParams({ q: query, page_size: '8', mature: 'false' });
+  const res = await fetch(`https://api.openverse.org/v1/images/?${params}`, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`openverse ${res.status}`);
+  const json = await res.json();
+  return (json.results ?? []).map((r) => ({ url: r.url, width: r.width, height: r.height }));
+}
+
+async function searchWikimediaPhotos(query) {
+  const params = new URLSearchParams({
+    action: 'query', generator: 'search', gsrsearch: `${query} filetype:bitmap`, gsrnamespace: '6',
+    gsrlimit: '6', prop: 'imageinfo', iiprop: 'url|size', iiurlwidth: '1600', format: 'json', origin: '*',
+  });
+  const res = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`, {
+    signal: AbortSignal.timeout(8000),
+    headers: { 'User-Agent': 'RoomlyDevApi/0.1 (event site builder)' },
+  });
+  if (!res.ok) throw new Error(`wikimedia ${res.status}`);
+  const json = await res.json();
+  return Object.values(json.query?.pages ?? {}).map((p) => ({
+    url: p.imageinfo?.[0]?.thumburl ?? p.imageinfo?.[0]?.url,
+    width: p.imageinfo?.[0]?.thumbwidth,
+    height: p.imageinfo?.[0]?.thumbheight,
+  }));
+}
+
+function rankPhotos(list) {
+  const score = (f) => {
+    if (!f.url || /\.(svg|gif)(\?|$)/i.test(f.url)) return -1;
+    const w = f.width ?? 0;
+    const ratio = f.height ? w / f.height : 1.4;
+    return (w >= 800 ? 2 : w >= 500 ? 1 : 0) + (ratio >= 1 && ratio <= 2 ? 1 : 0);
+  };
+  return list.filter((f) => score(f) >= 0).sort((a, b) => score(b) - score(a));
+}
+
+async function photoLoads(url) {
+  try {
+    const res = await fetch(url, { method: 'GET', signal: AbortSignal.timeout(6000), headers: { Range: 'bytes=0-1023' } });
+    const type = res.headers.get('content-type') || '';
+    return res.ok && type.startsWith('image/');
+  } catch {
+    return false;
+  }
+}
+
+/** Finds a real photo URL for a short English description; '' if nothing loads. Never throws. */
+async function findPhotoUrl(query) {
+  const q = String(query || '').trim().toLowerCase().slice(0, 80);
+  if (!q) return '';
+  if (photoCache.has(q)) return photoCache.get(q);
+  const words = q.split(/\s+/).filter((w) => w.length > 2 && !PHOTO_STOPWORDS.has(w));
+  const variants = [...new Set([q, words.slice(0, 3).join(' '), words.slice(0, 2).join(' ')])].filter(Boolean);
+  for (const v of variants) {
+    for (const search of [searchOpenversePhotos, searchWikimediaPhotos]) {
+      try {
+        for (const c of rankPhotos(await search(v)).slice(0, 4)) {
+          if (await photoLoads(c.url)) {
+            photoCache.set(q, c.url);
+            return c.url;
+          }
+        }
+      } catch {
+        // next source
+      }
+    }
+  }
+  return '';
+}
+
+// ---------------------------------------------------------------------------
+// Site Builder AI: restyle ONE event's participant site from a prompt.
+// Returns a proposal (theme + blocks) — nothing is saved until Studio applies it.
+// Keep DESIGN_TOKENS in sync with packages/blocks/src/design.tsx.
+// ---------------------------------------------------------------------------
+const DESIGN_TOKENS = {
+  '--dt-magenta': 'accent: main buttons, active tab, live state (#e20074)',
+  '--dt-magenta-hover': 'accent hover (#c00063)',
+  '--dt-magenta-light': 'accent used as text, must read on cards (#c00063)',
+  '--dt-magenta-soft': 'accent tint behind chips and announcements (#fce6f2)',
+  '--dt-magenta-border': 'accent tint border (#f3b3d4)',
+  '--dt-hero-bg': 'event header card background (#e20074); any CSS background value',
+  '--dt-bg': 'page background (#f4f4f4)',
+  '--dt-bg-elevated': 'top bar and bottom tab bar (#ffffff)',
+  '--dt-bg-card': 'cards (#ffffff)',
+  '--dt-bg-input': 'inner boxes inside cards (#f7f7f7)',
+  '--dt-border': 'hairlines (#e3e3e3)',
+  '--dt-border-strong': 'stronger borders (#cfcfcf)',
+  '--dt-text': 'main text (#191919)',
+  '--dt-text-secondary': 'secondary text (#4b4b4b)',
+  '--dt-text-muted': 'muted text (#6b6b6b)',
+  '--dt-radius-sm': 'small radius (8px)',
+  '--dt-radius-md': 'medium radius (12px)',
+  '--dt-radius-lg': 'card radius (14px)',
+  '--dt-font-sans': "font stack ('Figtree', system-ui, sans-serif)",
+  '--dt-shadow': 'card shadow',
+};
+const SAFE_CSS_VALUE = /^[^{};<>]{1,200}$/;
+
+function sanitizeEventCss(css) {
+  return String(css || '')
+    .slice(0, 20000)
+    .replace(/<\/?style[^>]*>/gi, '')
+    .replace(/@import[^;]*;?/gi, '')
+    .replace(/expression\s*\(/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+function summarizeBlocksForDesign(blocks, lang = 'en') {
+  return [...blocks]
+    .sort((a, b) => a.position - b.position)
+    .map((b) => {
+      const content = (b.content && (b.content[lang] || b.content.en)) || {};
+      const fields = {};
+      for (const [k, v] of Object.entries(content)) {
+        if (typeof v === 'string') fields[k] = v.slice(0, 160);
+        else if (Array.isArray(v)) fields[k] = `[${v.length} items]`;
+      }
+      return { id: b.id, kind: b.kind, title: b.title, enabled: b.enabled, position: b.position, fields };
+    });
+}
+
+function applyDesignProposal(baseTheme, baseBlocks, out, selectedBlockId) {
+  const theme = { ...baseTheme };
+  const changes = [];
+
+  if (out.designTokens && typeof out.designTokens === 'object') {
+    const tokens = { ...(theme.designTokens || {}) };
+    for (const [k, v] of Object.entries(out.designTokens)) {
+      if (!(k in DESIGN_TOKENS)) continue;
+      if (v === '' || v === null) delete tokens[k];
+      else if (typeof v === 'string' && SAFE_CSS_VALUE.test(v.trim())) tokens[k] = v.trim();
+    }
+    theme.designTokens = tokens;
+  }
+  if (typeof out.designFont === 'string') {
+    const f = out.designFont.trim();
+    if (!f) delete theme.designFont;
+    else if (/^[A-Za-z0-9 ]{2,40}$/.test(f)) theme.designFont = f;
+  }
+  if (typeof out.customCss === 'string') theme.customCss = sanitizeEventCss(out.customCss);
+  if (typeof out.mode === 'string' && (out.mode === 'light' || out.mode === 'dark')) theme.mode = out.mode;
+
+  let blocks = baseBlocks.map((b) => ({ ...b }));
+  if (Array.isArray(out.blocks)) {
+    for (const patch of out.blocks) {
+      if (!patch || typeof patch.id !== 'string') continue;
+      if (selectedBlockId && patch.id !== selectedBlockId) continue; // only the picked block may change
+      const blk = blocks.find((b) => b.id === patch.id);
+      if (!blk) continue; // option A: no new blocks, no kind changes
+      if (typeof patch.enabled === 'boolean') blk.enabled = patch.enabled;
+      if (typeof patch.position === 'number' && Number.isFinite(patch.position)) blk.position = patch.position - 0.5;
+      if (patch.title && typeof patch.title === 'object') {
+        blk.title = { ...blk.title };
+        for (const l of ['en', 'sk', 'de']) if (typeof patch.title[l] === 'string' && patch.title[l].trim()) blk.title[l] = patch.title[l].trim().slice(0, 120);
+      }
+      if (patch.content && typeof patch.content === 'object') {
+        const content = { ...(blk.content || {}) };
+        for (const l of ['en', 'sk', 'de']) {
+          const next = patch.content[l];
+          if (!next || typeof next !== 'object') continue;
+          const cur = { ...(content[l] || content.en || {}) };
+          for (const [k, v] of Object.entries(next)) {
+            // only existing text fields: the live structure of a block stays as it is
+            if (typeof cur[k] === 'string' && typeof v === 'string') cur[k] = v.slice(0, 2000);
+          }
+          content[l] = cur;
+        }
+        blk.content = content;
+      }
+    }
+    blocks = blocks.sort((a, b) => a.position - b.position).map((b, i) => ({ ...b, position: i }));
+  }
+  if (Array.isArray(out.changes)) for (const c of out.changes) if (typeof c === 'string' && c.trim()) changes.push(c.trim().slice(0, 160));
+  return { theme, blocks, changes };
+}
+
+async function designEventWithLlm(snap, { prompt, selectedBlockId, draft, lang }) {
+  const baseTheme = (draft && draft.theme) || snap.event.theme || {};
+  const baseBlocks = (draft && Array.isArray(draft.blocks) && draft.blocks) || snap.blocks;
+  const selected = selectedBlockId ? baseBlocks.find((b) => b.id === selectedBlockId) : null;
+
+  const systemPrompt =
+    `You are the design assistant of Roomly, a Deutsche Telekom event guide. You restyle ONE event's mobile participant site ` +
+    `(a phone web app) from the organizer's request. The site is a list of LIVE blocks (schedule, announcements, rooms...) — ` +
+    `you may restyle them, reorder, hide/show them and edit their existing text fields, but you NEVER add new blocks, change ` +
+    `a block's kind or invent data (times, rooms, Wi-Fi codes).\n` +
+    `Reply ONLY with one JSON object:\n` +
+    `{"summary": string (one short sentence, the organizer's language), "changes": string[] (2-6 short bullets),` +
+    ` "designTokens"?: {"--token": "value" | ""}, "designFont"?: string (Google Fonts family or "" to reset),` +
+    ` "customCss"?: string (the COMPLETE event CSS — it replaces the previous one; keep rules you still need),` +
+    ` "coverImageQuery"?: string (short English photo search, e.g. "green tree frog", for the event header background; "none" removes it),` +
+    ` "mode"?: "light"|"dark",` +
+    ` "blocks"?: [{"id": string, "enabled"?: boolean, "position"?: number, "title"?: {"en"?,"sk"?,"de"?}, "content"?: {"en"?: {field: text}, "sk"?: {...}, "de"?: {...}}}]}\n` +
+    `Design tokens you may set (CSS custom properties, defaults in brackets):\n` +
+    Object.entries(DESIGN_TOKENS).map(([k, v]) => `  ${k}: ${v}`).join('\n') +
+    `\nCSS hooks (selectors are scoped to this event automatically): .ev-site (the whole site), header (top bar), nav (bottom tab bar), ` +
+    `main, .ev-blocks (the Home list), .ev-block (any block), .ev-block-<kind> (e.g. .ev-block-faq), [data-block-id="<id>"] (one block), ` +
+    `.dt-hero (event header card), .dt-card (cards), h1, h3, button.\n` +
+    `IMPORTANT: blocks and cards are drawn with INLINE styles that read the tokens (e.g. background: var(--dt-bg-card)), so a plain ` +
+    `background/color rule on them does NOT win. To restyle a block or an area, set token variables on its selector instead, e.g. ` +
+    `[data-block-id="blk-faq"] { --dt-bg-card: #fff3c4; --dt-bg-input: #ffe9a8; --dt-border: #e8c76a; --dt-text: #2b2107; --dt-text-secondary: #4a3a12; --dt-magenta-light: #7a3e00; } ` +
+    `(re-set EVERY text and accent token that would lose contrast on the new background) ` +
+    `or .ev-block-speakers { --dt-radius-lg: 28px; }. Use !important only when no token fits.\n` +
+    `Rules: prefer tokens over CSS; keep text readable (contrast >= 4.5:1); keep it mobile-first; never use position:fixed, ` +
+    `@import or external URLs in CSS (photos only via coverImageQuery); "position" means the new index in the list (0 = top). ` +
+    (selected
+      ? `The organizer PICKED block "${selected.id}" (${selected.kind}): change only this block — its title/text, or CSS targeting [data-block-id="${selected.id}"] — and nothing else.`
+      : `No block is picked: changes may apply to the whole site.`);
+
+  const userPrompt =
+    `REQUEST: ${prompt}\n\nCURRENT THEME: ${JSON.stringify({
+      mode: baseTheme.mode,
+      designTokens: baseTheme.designTokens || {},
+      designFont: baseTheme.designFont || '',
+      customCss: baseTheme.customCss || '',
+      hasCoverImage: Boolean(baseTheme.coverImageUrl),
+    })}\n\nEVENT: ${JSON.stringify({ title: snap.event.title, subtitle: snap.event.subtitle, audience: snap.event.audience })}` +
+    `\n\nBLOCKS (top to bottom): ${JSON.stringify(summarizeBlocksForDesign(baseBlocks, lang))}`;
+
+  const result = await callLlmJson({ systemPrompt, userPrompt });
+  const out = result?.parsed;
+  if (!out || typeof out !== 'object') return null;
+
+  const applied = applyDesignProposal(baseTheme, baseBlocks, out, selectedBlockId);
+  if (typeof out.coverImageQuery === 'string' && out.coverImageQuery.trim()) {
+    if (out.coverImageQuery.trim().toLowerCase() === 'none') delete applied.theme.coverImageUrl;
+    else {
+      const url = await findPhotoUrl(out.coverImageQuery);
+      if (url) applied.theme.coverImageUrl = url;
+      else applied.changes.push(`No photo found for "${out.coverImageQuery}"`);
+    }
+  }
+  return {
+    summary: typeof out.summary === 'string' ? out.summary.slice(0, 300) : 'Design updated',
+    changes: applied.changes,
+    theme: applied.theme,
+    blocks: applied.blocks,
+    model: result.model,
+  };
+}
+
 async function answerGroundedChatWithLlm(snap, question, lang) {
   if (!question) return answerGroundedChat(snap, question, lang);
   const { apiKey, baseUrl } = getLlmConfig();
@@ -1898,6 +2148,28 @@ const server = http.createServer(async (req, res) => {
       persistDb(db);
       emitSse(snap.event.id, 'event_updated');
       return sendJson(res, 200, snap);
+    }
+
+    // Site Builder AI: returns a design proposal for the event; Studio previews it and saves on Apply.
+    const designAiMatch = pathname.match(/^\/api\/events\/([^/]+)\/design\/ai$/);
+    if (req.method === 'POST' && designAiMatch) {
+      const snap = db.events.find((e) => e.event.id === designAiMatch[1]);
+      if (!snap) return sendJson(res, 404, { error: 'Event not found' });
+      const body = await readBody(req);
+      const prompt = String(body.prompt || '').trim().slice(0, 2000);
+      if (!prompt) return sendJson(res, 400, { error: 'Write what to change' });
+      const { apiKey, baseUrl } = getLlmConfig();
+      if (!apiKey || !baseUrl) {
+        return sendJson(res, 503, { error: 'The AI model is not connected (set AI_API_KEY and AI_BASE_URL in .env)' });
+      }
+      const proposal = await designEventWithLlm(snap, {
+        prompt,
+        selectedBlockId: typeof body.selectedBlockId === 'string' ? body.selectedBlockId : '',
+        draft: body.draft && typeof body.draft === 'object' ? body.draft : null,
+        lang: ['en', 'sk', 'de'].includes(body.lang) ? body.lang : 'en',
+      });
+      if (!proposal) return sendJson(res, 502, { error: 'The AI did not return a usable design. Try rephrasing.' });
+      return sendJson(res, 200, proposal);
     }
 
     const blocksMatch = pathname.match(/^\/api\/events\/([^/]+)\/blocks$/);
