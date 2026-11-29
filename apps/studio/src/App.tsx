@@ -20,6 +20,7 @@ import { CopilotPanel, EventInbox, TechnicianView } from './InboxAndTechViews';
 import { PublishShareView } from './PublishShareView';
 import { useParticipantOrigin } from './participantUrl';
 import { MaterialsInsightsView } from './MaterialsInsightsView';
+import { AppSourceView, EventDataView, SiteCodeView } from './TechnicianPages';
 
 // Copilot panel size. Below 460px wide the header wraps; below 400px high the input row is pushed out.
 // The key is v2 so sizes saved with the old, smaller minimum are dropped.
@@ -27,7 +28,12 @@ const COPILOT_SIZE_KEY = 'eventscape_studio_copilot_size_v2';
 const COPILOT_MIN = { w: 460, h: 400 };
 const COPILOT_DEFAULT = { w: 470, h: 440 };
 
-type StudioTab ='overview' | 'live' | 'agenda' | 'builder' | 'attendees' | 'publish' | 'inbox' | 'insights' | 'technician';
+type StudioTab =
+  | 'overview' | 'live' | 'agenda' | 'builder' | 'attendees' | 'publish' | 'inbox' | 'insights'
+  | 'technician' | 'sitecode' | 'eventdata' | 'appsource';
+
+/** Pages only the Technician sees; switching to Admin leaves them. */
+const TECH_TABS: StudioTab[] = ['technician', 'sitecode', 'eventdata', 'appsource'];
 
 /**
  * Studio frame, same model as the EventScape admin:
@@ -141,7 +147,7 @@ function StudioShell({
           options={[['admin', t('roleAdmin')], ['technician', t('roleTechnician')]]}
           onChange={(r) => {
             setRole(r);
-            if (r === 'admin' && tab === 'technician') setTab('overview');
+            if (r === 'admin' && TECH_TABS.includes(tab)) setTab('overview');
           }}
         />
         <div className="es-topbar-right">
@@ -166,7 +172,15 @@ function StudioShell({
             {item('insights', 'sparkle', 'Insights')}
             <div className="es-sep" />
             {item('builder', 'blocks', t('siteBuilder'))}
-            {role === 'technician' ? item('technician', 'plug', t('technician')) : null}
+            {role === 'technician' ? (
+              <>
+                <div className="es-nav-label">Technician only</div>
+                {item('technician', 'plug', t('technician'))}
+                {item('sitecode', 'code', 'Site code')}
+                {item('eventdata', 'database', 'Event data')}
+                {item('appsource', 'folder', 'App source')}
+              </>
+            ) : null}
           </nav>
           <button className="es-selected" onClick={() => setTab('overview')} title="Pick another event in Events">
             <small>Selected event</small>
@@ -226,6 +240,16 @@ function StudioShell({
           {tab === 'technician' && role === 'technician' ? (
             <TechnicianView key={activeSnapshot.event.id} snapshot={activeSnapshot} onUpdated={replaceSnapshot} />
           ) : null}
+
+          {tab === 'sitecode' && role === 'technician' ? (
+            <SiteCodeView key={activeSnapshot.event.id} snapshot={activeSnapshot} onUpdated={replaceSnapshot} />
+          ) : null}
+
+          {tab === 'eventdata' && role === 'technician' ? (
+            <EventDataView key={activeSnapshot.event.id} snapshot={activeSnapshot} onUpdated={replaceSnapshot} />
+          ) : null}
+
+          {tab === 'appsource' && role === 'technician' ? <AppSourceView /> : null}
         </main>
       </div>
 

@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, '..', '..', '..');
 const DATA_DIR = path.join(__dirname, '..', '..', '.data');
-const DB_FILE = path.join(DATA_DIR, 'eventscape-dev-db.json');
+// DEV_DB_FILE lets a second dev-api (e.g. a test run on another PORT) use its own copy of the data.
+const DB_FILE = process.env.DEV_DB_FILE ? path.resolve(process.env.DEV_DB_FILE) : path.join(DATA_DIR, 'eventscape-dev-db.json');
 
 function loadLocalEnv() {
   const envPath = path.join(ROOT_DIR, '.env');
@@ -715,6 +716,41 @@ const REMOVED_BLOCK_KINDS = new Set(['now_next', 'agenda', 'travel_international
 // Participant app tabs that can get a Site Builder page. Keep in sync with SITE_TABS in packages/types.
 const SITE_TABS = ['home', 'agenda', 'materials', 'meals', 'ask', 'settings'];
 const withoutRemovedBlocks = (blocks) => (Array.isArray(blocks) ? blocks.filter((b) => !REMOVED_BLOCK_KINDS.has(b?.kind)) : blocks);
+
+// Studio → Technician → Event data: the parts of an event a Technician may replace as raw JSON.
+// List sections must stay lists, object sections objects. The rest of the shape is the Technician's job.
+const DATA_LIST_SECTIONS = new Set([
+  'speakers', 'sessions', 'announcements', 'blocks', 'materials', 'attendees', 'questions',
+  'feedback', 'auditLog', 'meals', 'mealRedemptions', 'topAiQueries',
+]);
+const DATA_OBJECT_SECTIONS = new Set(['event', 'venue', 'technician', 'sitePages']);
+
+/** Checks one section sent from Event data. Returns { value } or { error }. */
+function checkDataSection(snap, section, value) {
+  if (DATA_LIST_SECTIONS.has(section)) {
+    if (!Array.isArray(value)) return { error: `"${section}" must be a list ([...])` };
+    if (value.some((v) => v === null || typeof v !== 'object' || Array.isArray(v))) {
+      return { error: `Every item of "${section}" must be an object ({...})` };
+    }
+    if (section === 'blocks') return { value: withoutRemovedBlocks(value) };
+    return { value };
+  }
+  if (DATA_OBJECT_SECTIONS.has(section)) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return { error: `"${section}" must be an object ({...})` };
+    if (section === 'event') {
+      if (value.id !== snap.event.id) return { error: `event.id cannot change (it is "${snap.event.id}")` };
+      if (typeof value.accessCode !== 'string' || !value.accessCode.trim()) return { error: 'event.accessCode is required' };
+    }
+    if (section === 'sitePages') {
+      const unknown = Object.keys(value).filter((k) => !SITE_TABS.includes(k));
+      if (unknown.length) return { error: `Unknown tab in sitePages: ${unknown.join(', ')}` };
+      const bad = Object.entries(value).find(([, p]) => !p || typeof p.html !== 'string');
+      if (bad) return { error: `sitePages.${bad[0]}.html must be text` };
+    }
+    return { value };
+  }
+  return { error: `Unknown section "${section}"` };
+}
 
 // Meals handed out with the participant's meal pass QR. Events saved before this feature get these.
 // Keep in sync with DEFAULT_MEALS in packages/api-client.
@@ -2015,6 +2051,33 @@ const server = http.createServer(async (req, res) => {
       }
       persistDb(db);
       emitSse(snap.event.id, 'blocks_updated');
+      return sendJson(res, 200, snap);
+    }
+
+    // Studio → Technician → Event data: replace one section of the event with raw JSON.
+    // Body { value }. Written to the audit log; open phones and Studios reload the event (SSE event_updated).
+    const dataMatch = pathname.match(/^\/api\/events\/([^/]+)\/data\/([A-Za-z]+)$/);
+    if (dataMatch && req.method === 'PUT') {
+      const snap = db.events.find((e) => e.event.id === dataMatch[1]);
+      if (!snap) return sendJson(res, 404, { error: 'Event not found' });
+      const section = dataMatch[2];
+      const body = await readBody(req);
+      const checked = checkDataSection(snap, section, body.value);
+      if (checked.error) return sendJson(res, 400, { error: checked.error });
+      snap[section] = checked.value;
+      if (section !== 'auditLog') {
+        snap.auditLog.unshift({
+          id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          eventId: snap.event.id,
+          actor: 'Technician',
+          role: 'technician',
+          action: `Edited raw data: ${section}`,
+          timestamp: new Date().toISOString(),
+          undoable: false,
+        });
+      }
+      persistDb(db);
+      emitSse(snap.event.id, section === 'sitePages' || section === 'blocks' ? 'blocks_updated' : 'event_updated');
       return sendJson(res, 200, snap);
     }
 

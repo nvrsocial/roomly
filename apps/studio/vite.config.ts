@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { aiTools } from './server/aiTools';
+import { appSource } from './server/appSource';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -101,7 +102,8 @@ export default defineConfig(({ mode }) => {
 
   return {
     // aiTools: /tools/search, /tools/read, /tools/screenshot for the Site Builder AI (see server/aiTools.ts)
-    plugins: [react(), serveParticipantUrl(), aiTools()],
+    // appSource: /__source/* read-only participant code for Technician → App source (see server/appSource.ts)
+    plugins: [react(), serveParticipantUrl(), aiTools(), appSource(repoRoot)],
     server: {
       port: 5174,
       // Listen on the Wi-Fi too, so a phone on the same network can open Studio.

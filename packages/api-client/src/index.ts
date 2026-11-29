@@ -670,6 +670,14 @@ export const eventscapeApi = {
     return apiFetch<EventSnapshot>(`/api/events/${eventId}/site-pages/${tab}`, { method: 'DELETE' });
   },
 
+  /** Technician → Event data: replaces one section of the event (e.g. "attendees") with raw JSON. */
+  async saveDataSection(eventId: string, section: string, value: unknown): Promise<EventSnapshot> {
+    return apiFetch<EventSnapshot>(`/api/events/${eventId}/data/${section}`, {
+      method: 'PUT',
+      body: JSON.stringify({ value }),
+    });
+  },
+
   async setPhase(eventId: string, phase: EventPhase): Promise<EventSnapshot> {
     return this.updateEventMeta(eventId, { phase });
   },
