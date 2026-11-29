@@ -1,4 +1,9 @@
 package com.roomly.app.meal.dto;
 
-public record ScanRequest() {
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+public record ScanRequest(
+        @NotBlank @Size(max = 64) String code
+) {
 }

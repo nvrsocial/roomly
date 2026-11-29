@@ -10,6 +10,7 @@ public record SendMessageRequest(
         @NotBlank @Size(max = 200) String subject,
         @NotBlank @Size(max = 10000) String body,
         @Size(max = 1000) List<@NotNull Long> recipientIds,
-        Boolean broadcast
+        Boolean broadcast,
+        Boolean toRegistered
 ) {
 }

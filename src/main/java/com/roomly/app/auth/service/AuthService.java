@@ -6,6 +6,7 @@ import com.roomly.app.auth.dto.RegisterRequest;
 import com.roomly.app.common.exception.EmailOrPasswordNotFound;
 import com.roomly.app.common.exception.ForbiddenException;
 import com.roomly.app.common.exception.UserAlreadyExistsException;
+import com.roomly.app.participant.service.ParticipantService;
 import com.roomly.app.security.JwtService;
 import com.roomly.app.user.component.UserMapper;
 import com.roomly.app.user.entity.User;
@@ -26,6 +27,7 @@ public class AuthService {
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final ParticipantService participantService;
 
     @Transactional
     public LoginResponse register(RegisterRequest request) {
@@ -39,7 +41,9 @@ public class AuthService {
         user.setFirstName(request.firstName().trim());
         user.setLastName(request.lastName().trim());
         user.setRole(UserRole.USER);
-        return toLoginResponse(userRepository.saveAndFlush(user));
+        User saved = userRepository.saveAndFlush(user);
+        participantService.linkUser(saved);
+        return toLoginResponse(saved);
     }
 
     @Transactional(readOnly = true)

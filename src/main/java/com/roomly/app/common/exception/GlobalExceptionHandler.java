@@ -1,7 +1,6 @@
 package com.roomly.app.common.exception;
 
 import jakarta.servlet.http.HttpServletRequest;
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +16,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 @Slf4j
 @RestControllerAdvice
@@ -81,6 +81,11 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, "Unknown property: " + ex.getPropertyName(), request);
     }
 
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponse> handleTooLarge(MaxUploadSizeExceededException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONTENT_TOO_LARGE, "Uploaded file is too large", request);
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex, HttpServletRequest request) {
         log.warn("Data integrity violation on {}: {}", request.getRequestURI(), ex.getMostSpecificCause().getMessage());
@@ -102,15 +107,6 @@ public class GlobalExceptionHandler {
 
     private static ResponseEntity<ErrorResponse> build(HttpStatusCode status, String message,
                                                        HttpServletRequest request, Map<String, String> fieldErrors) {
-        HttpStatus resolved = HttpStatus.resolve(status.value());
-        ErrorResponse body = new ErrorResponse(
-                Instant.now(),
-                status.value(),
-                resolved != null ? resolved.getReasonPhrase() : "Error",
-                message,
-                request.getRequestURI(),
-                fieldErrors
-        );
-        return ResponseEntity.status(status).body(body);
+        return ResponseEntity.status(status).body(ErrorResponse.of(status, message, request.getRequestURI(), fieldErrors));
     }
 }

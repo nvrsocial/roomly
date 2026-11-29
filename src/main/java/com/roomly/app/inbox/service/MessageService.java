@@ -16,6 +16,7 @@ import com.roomly.app.inbox.entity.Message;
 import com.roomly.app.inbox.repository.InboxItemRepository;
 import com.roomly.app.inbox.repository.InboxSpecifications;
 import com.roomly.app.inbox.repository.MessageRepository;
+import com.roomly.app.participant.service.ParticipantService;
 import com.roomly.app.user.entity.User;
 import com.roomly.app.user.repository.UserRepository;
 import com.roomly.app.user.service.UserService;
@@ -42,6 +43,7 @@ public class MessageService {
     private final UserService userService;
     private final EventService eventService;
     private final MessageMapper messageMapper;
+    private final ParticipantService participantService;
 
     public PageResponse<MessageResponse> search(Long eventId, EventCategory category, Pageable pageable) {
         Page<Message> page = messageRepository.findAll(InboxSpecifications.messages(eventId, category), pageable);
@@ -56,8 +58,8 @@ public class MessageService {
 
     @Transactional
     public MessageResponse send(SendMessageRequest request, String senderEmail) {
-        List<User> recipients = resolveRecipients(request);
         Event event = eventService.getEvent(request.eventId());
+        List<User> recipients = resolveRecipients(request, event);
 
         Message message = new Message();
         message.setEvent(event);
@@ -93,18 +95,20 @@ public class MessageService {
         messageRepository.flush();
     }
 
-    private List<User> resolveRecipients(SendMessageRequest request) {
+    private List<User> resolveRecipients(SendMessageRequest request, Event event) {
         boolean hasRecipients = request.recipientIds() != null && !request.recipientIds().isEmpty();
         boolean broadcast = Boolean.TRUE.equals(request.broadcast());
-        if (broadcast == hasRecipients) {
-            throw new BadRequestException("Specify either recipientIds or broadcast=true");
+        boolean toRegistered = Boolean.TRUE.equals(request.toRegistered());
+        int modes = (hasRecipients ? 1 : 0) + (broadcast ? 1 : 0) + (toRegistered ? 1 : 0);
+        if (modes != 1) {
+            throw new BadRequestException("Specify exactly one of recipientIds, broadcast=true or toRegistered=true");
         }
         if (broadcast) {
-            List<User> all = userRepository.findAllByEnabledTrue();
-            if (all.isEmpty()) {
-                throw new BadRequestException("There are no active users to send the message to");
-            }
-            return all;
+            return requireAny(userRepository.findAllByEnabledTrue(), "There are no active users to send the message to");
+        }
+        if (toRegistered) {
+            return requireAny(participantService.findActiveRecipients(event.getId()),
+                    "No registered participants with a user account for this event");
         }
         Set<Long> ids = new LinkedHashSet<>(request.recipientIds());
         Map<Long, User> found = userRepository.findAllById(ids).stream()
@@ -114,6 +118,13 @@ public class MessageService {
             throw new BadRequestException("Unknown recipient ids: " + missing);
         }
         return ids.stream().map(found::get).toList();
+    }
+
+    private static List<User> requireAny(List<User> users, String message) {
+        if (users.isEmpty()) {
+            throw new BadRequestException(message);
+        }
+        return users;
     }
 
     private Map<Long, RecipientStats> statsFor(List<Long> messageIds) {
