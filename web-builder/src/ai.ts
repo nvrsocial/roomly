@@ -2,31 +2,10 @@
 // injects AI_BASE_URL and Authorization from Roomly/.env (key never in the browser).
 
 import { hasPhotoQueries, resolvePhotos } from './photos';
+import { chat, MODELS, type Effort, type Message } from './llm';
 
-const EDIT_MODEL = 'deepseek-v4.1-flash';
-const VISION_MODEL = 'glm-5.3-flash';
-
-type Content = string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
-interface Message {
-  role: 'system' | 'user' | 'assistant';
-  content: Content;
-}
-
-async function chat(model: string, messages: Message[]): Promise<string> {
-  const res = await fetch('/ai/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, temperature: 0.4 }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`${res.status} ${body.slice(0, 200)}`);
-  }
-  const json = await res.json();
-  const text: string | undefined = json?.choices?.[0]?.message?.content;
-  if (!text?.trim()) throw new Error('empty model response');
-  return text;
-}
+const EDIT_MODEL = MODELS.text;
+const VISION_MODEL = MODELS.vision;
 
 /** Streaming progress: 'thinking' while the reasoning model reasons, then 'writing' with the partial HTML. */
 export type Progress =
@@ -36,11 +15,21 @@ export type Progress =
   | { phase: 'writing'; partialHtml: string; chars: number };
 
 /** Same as chat(), but with stream: true (SSE) — reports progress as tokens arrive. */
-async function chatStream(model: string, messages: Message[], onProgress?: (p: Progress) => void): Promise<string> {
+export async function chatStream(
+  model: string,
+  messages: Message[],
+  onProgress?: (p: Progress) => void,
+  effort?: Effort,
+): Promise<string> {
+  const extra: Record<string, unknown> = {};
+  if (effort) {
+    extra.chat_template_kwargs = { thinking: effort !== 'off' };
+    if (effort !== 'off') extra.reasoning_effort = effort === 'max' ? 'high' : effort;
+  }
   const res = await fetch('/ai/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, temperature: 0.4, stream: true }),
+    body: JSON.stringify({ model, messages, temperature: 0.4, stream: true, ...extra }),
   });
   if (!res.ok || !res.body) {
     const body = await res.text().catch(() => '');
@@ -324,7 +313,7 @@ async function finalizePhotos(result: PagePart, input: string, onProgress?: (p: 
 }
 
 /** glm checks that a found photo is a real photograph of what was asked for. */
-async function photoMatches(url: string, query: string): Promise<boolean> {
+export async function photoMatches(url: string, query: string): Promise<boolean> {
   const answer = await chat(VISION_MODEL, [
     {
       role: 'user',

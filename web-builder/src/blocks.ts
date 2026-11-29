@@ -64,20 +64,28 @@ const footer = `
   <p style="margin:0">Contact: <a href="mailto:info@example.com" style="color:${ACCENT}">info@example.com</a></p>
 </footer>`;
 
-const icon = (label: string) =>
-  `<div style="font-size:11px;font-weight:600;padding:6px 0;text-align:center">${label}</div>`;
+// Small wireframe icons (24x24) shown on the block cards.
+const svg = (body: string) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const ICONS = {
+  hero: svg('<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M7 10h10M9 13h6"/><rect x="9.5" y="15.5" width="5" height="2" rx="1"/>'),
+  about: svg('<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M5.5 9h6M5.5 12h6M5.5 15h4"/><rect x="13.5" y="8" width="5" height="8" rx="1"/>'),
+  schedule: svg('<rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9h18M8 2.5v4M16 2.5v4M7 13h2M11 13h6M7 16.5h2M11 16.5h6"/>'),
+  partners: svg('<rect x="2.5" y="6" width="8" height="5" rx="1"/><rect x="13.5" y="6" width="8" height="5" rx="1"/><rect x="2.5" y="14" width="8" height="5" rx="1"/><rect x="13.5" y="14" width="8" height="5" rx="1"/>'),
+  footer: svg('<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M2.5 15h19M7 17.5h10"/>'),
+};
 
 export function addRoomlyBlocks(editor: Editor) {
   const bm = editor.BlockManager;
-  const blocks: Array<[string, string, string]> = [
-    ['roomly-hero', 'Hero', hero],
-    ['roomly-about', 'About', about],
-    ['roomly-schedule', 'Schedule', schedule],
-    ['roomly-partners', 'Partners', partners],
-    ['roomly-footer', 'Footer', footer],
+  const blocks: Array<[string, string, string, string]> = [
+    ['roomly-hero', 'Hero', hero, ICONS.hero],
+    ['roomly-about', 'About', about, ICONS.about],
+    ['roomly-schedule', 'Schedule', schedule, ICONS.schedule],
+    ['roomly-partners', 'Partners', partners, ICONS.partners],
+    ['roomly-footer', 'Footer', footer, ICONS.footer],
   ];
-  for (const [id, label, content] of blocks) {
-    bm.add(id, { label: icon(label), category: CATEGORY, content: content.trim() });
+  for (const [id, label, content, media] of blocks) {
+    bm.add(id, { label, media, category: CATEGORY, content: content.trim() });
   }
 }
 

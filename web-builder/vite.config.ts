@@ -1,4 +1,5 @@
 import { defineConfig, loadEnv } from 'vite';
+import { aiTools } from './server/tools';
 
 // The AI key is read from Roomly/.env (one level up) and injected by the proxy
 // on the server side, so it never reaches the browser. No VITE_ prefix on purpose.
@@ -17,6 +18,7 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
+    plugins: [aiTools()], // /tools/search, /tools/read, /tools/screenshot for the AI pipeline
     server: {
       port: 5173,
       proxy: {

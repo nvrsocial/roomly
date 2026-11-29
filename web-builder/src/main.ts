@@ -3,8 +3,13 @@ import 'grapesjs/dist/css/grapes.min.css';
 import presetWebpage from 'grapesjs-preset-webpage';
 import blocksBasic from 'grapesjs-blocks-basic';
 import pluginExport from 'grapesjs-plugin-export';
+// Text-based CSS parser: the default one goes through the browser CSSOM, which drops shorthand
+// properties that use var() (e.g. `background: var(--c-primary)` silently disappears).
+import parserPostCss from 'grapesjs-parser-postcss';
 import { createPage, loadPage, updatePage, type PageData } from './api';
 import { editHtml, screenshotToPage, type PagePart, type Progress } from './ai';
+import { buildSite } from './pipeline';
+import { factsForEdit, verifyEdit } from './verify';
 import { addRoomlyBlocks, STARTER_PAGE } from './blocks';
 import './style.css';
 
@@ -39,7 +44,7 @@ function showToast(text: string) {
   toastTimer = window.setTimeout(() => el.remove(), 7000);
 }
 
-const busyButtons = ['wb-ai-btn', 'wb-shot-btn', 'wb-save'].map((id) => $<HTMLButtonElement>(id));
+const busyButtons = ['wb-ai-btn', 'wb-build-btn', 'wb-shot-btn', 'wb-save'].map((id) => $<HTMLButtonElement>(id));
 let tick: number | undefined;
 /** withOverlay: show a blocking progress overlay with a timer (AI calls take 10–30 s). */
 function setBusy(busy: boolean, withOverlay = false) {
@@ -60,8 +65,13 @@ const editor = grapesjs.init({
   height: 'calc(100vh - var(--bar-h))',
   fromElement: false,
   storageManager: false, // persistence is handled by api.ts
+  // selection / hover outlines inside the canvas iframe in the brand color
+  canvasCss: `
+    .gjs-selected { outline: 2px solid #e20074 !important; outline-offset: -2px; }
+    .gjs-hovered { outline: 1px dashed rgba(226,0,116,.6) !important; outline-offset: -1px; }
+    .gjs-dashed *[data-gjs-highlightable] { outline-color: rgba(226,0,116,.25); }`,
   assetManager: { upload: false, embedAsBase64: true }, // uploaded photos are embedded into the page
-  plugins: [blocksBasic, presetWebpage, pluginExport],
+  plugins: [parserPostCss, blocksBasic, presetWebpage, pluginExport],
 });
 addRoomlyBlocks(editor);
 if (import.meta.env.DEV) (window as any).editor = editor; // handy for debugging in the console
@@ -121,6 +131,47 @@ document.addEventListener('keydown', (e) => {
 // ---------- AI: edit the selected block or the whole page ----------
 const promptInput = $<HTMLInputElement>('wb-prompt');
 
+// ---------- AI: build a whole new site (research -> plan -> sections -> photos -> visual review) ----------
+$('wb-build-btn').addEventListener('click', async () => {
+  const prompt = promptInput.value.trim();
+  if (!prompt) {
+    showToast('Describe the site first, e.g. "landing page for Slush 2026 in Helsinki"');
+    return promptInput.focus();
+  }
+  setBusy(true, true);
+  editor.select(undefined);
+  const stream = startPageStream();
+  try {
+    const result = await buildSite(
+      prompt,
+      (s) => setStatus(s),
+      (draft) => {
+        useCanvasFonts(draft.fontsUrl);
+        stream.preview(draft); // show each draft while review rounds continue
+      },
+    );
+    useCanvasFonts(result.fontsUrl);
+    stream.finish(result);
+    promptInput.value = '';
+    setStatus(result.score ? `Site built · design review ${result.score}/10` : 'Site built');
+  } catch (err) {
+    stream.abort();
+    setStatus(`AI: ${(err as Error).message}`, true);
+  } finally {
+    setBusy(false);
+  }
+});
+
+/** Loads the plan's Google Fonts into the canvas iframe. */
+function useCanvasFonts(url: string) {
+  const doc = editor.Canvas.getDocument();
+  if (!doc || doc.querySelector(`link[href="${url}"]`)) return;
+  const link = doc.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = url;
+  doc.head.appendChild(link);
+}
+
 $('wb-ai').addEventListener('submit', async (e) => {
   e.preventDefault();
   const prompt = promptInput.value.trim();
@@ -134,43 +185,91 @@ $('wb-ai').addEventListener('submit', async (e) => {
   setBusy(true, true);
   setStatus(isBlock ? 'AI is editing the selected block…' : 'AI is generating the page…');
   try {
+    // 1) real facts from the web, only if the request needs them (deepseek decides, tools on)
+    setStatus('Checking whether web facts are needed…');
+    const pageText = editor.Canvas.getDocument()?.body.innerText ?? '';
+    const facts = await factsForEdit(prompt, pageText, (s) => setStatus(s));
+    const request = facts
+      ? `${prompt}\n\nFacts found on the web (use these, do not invent other facts):\n${facts}`
+      : prompt;
+
+    let verdictNote = '';
     if (isBlock) {
       // a block is replaced only once at the end; progress is shown in the overlay
       const part = { html: selected!.toHTML(), css: editor.getCss({ component: selected! }) ?? '' };
-      const result = await editHtml(prompt, part, true, (p) =>
+      const images = renderedImages(selected!);
+      const onProgress = (p: Progress) =>
         setStatus(
           p.phase === 'images'
             ? 'Analyzing images (glm)…'
             : p.phase === 'photos'
               ? 'Finding photos…'
               : p.phase === 'thinking'
-              ? 'AI is thinking…'
-              : `AI is writing the block… ${p.chars} chars`,
-        ),
-        renderedImages(selected!),
-      );
+                ? 'AI is thinking…'
+                : `AI is writing the block… ${p.chars} chars`,
+        );
+      // 2) minimal edit, 3) glm looks at before/after and may send it back once
+      const { result, note } = await editWithCheck(prompt, request, part, true, onProgress, images);
+      verdictNote = note;
       const added = replaceComponent(selected!, result);
       if (added) editor.select(added);
     } else {
       const stream = startPageStream();
       try {
         const part = { html: editor.getHtml(), css: editor.getCss({ avoidProtected: true }) ?? '' };
-        stream.finish(
-          await editHtml(prompt, part, false, stream.onProgress, renderedImages(editor.getWrapper()!)),
+        const { result, note } = await editWithCheck(
+          prompt, request, part, false, stream.onProgress, renderedImages(editor.getWrapper()!),
         );
+        verdictNote = note;
+        stream.finish(result);
       } catch (err) {
         stream.abort();
         throw err;
       }
     }
     promptInput.value = '';
-    setStatus('Done');
+    setStatus(verdictNote || 'Done');
   } catch (err) {
     setStatus(`AI: ${(err as Error).message}`, true);
   } finally {
     setBusy(false);
   }
 });
+
+/**
+ * Runs the minimal edit, then lets glm compare before/after screenshots against the request.
+ * If glm says the request was not fulfilled (or something broke), the edit is retried once with
+ * glm's notes. `request` may include web facts; `prompt` is what the user asked (used for the check).
+ */
+async function editWithCheck(
+  prompt: string,
+  request: string,
+  part: PagePart,
+  isBlock: boolean,
+  onProgress: (p: Progress) => void,
+  images: string[],
+): Promise<{ result: PagePart; note: string }> {
+  let result = await editHtml(request, part, isBlock, onProgress, images);
+
+  const pageCss = editor.getCss({ avoidProtected: true }) ?? '';
+  const fonts = [...(editor.Canvas.getDocument()?.querySelectorAll<HTMLLinkElement>('link[href*="fonts.googleapis"]') ?? [])].map((l) => l.href);
+  try {
+    setStatus('Checking the result (glm looks at screenshots)…');
+    const v1 = await verifyEdit(prompt, part, result, pageCss, fonts);
+    if (v1.done) return { result, note: 'Done · checked by glm' };
+
+    setStatus(`glm: not quite — retrying (${v1.problems[0] ?? 'request not visible'})`.slice(0, 120));
+    const retry = `${request}\n\nYour previous attempt was checked on screenshots and was NOT good enough:\n${v1.problems
+      .map((p) => `- ${p}`)
+      .join('\n')}\nFix exactly these problems while applying the request.`;
+    result = await editHtml(retry, part, isBlock, onProgress, images);
+    setStatus('Re-checking the result (glm)…');
+    const v2 = await verifyEdit(prompt, part, result, pageCss, fonts);
+    return { result, note: v2.done ? 'Done · fixed after glm review' : `Done, but glm still sees: ${v2.problems[0] ?? 'issues'}` };
+  } catch {
+    return { result, note: 'Done (visual check unavailable)' }; // the check is a bonus, never a blocker
+  }
+}
 
 /**
  * Upserts CSS rules: a rule with an existing selector replaces that rule's style,
@@ -270,6 +369,18 @@ function startPageStream() {
       pending = p.partialHtml.replace(/<style[\s\S]*?<\/style>/gi, '');
       const wait = Math.max(0, 600 - (Date.now() - lastRender));
       if (timer === undefined) timer = window.setTimeout(render, wait);
+    },
+    /** Shows an intermediate full result (outside the undo history). */
+    preview(part: PagePart) {
+      clearTimeout(timer);
+      pending = null;
+      um.stop();
+      setPage(part.html, part.css);
+      um.start();
+      if (!compact) {
+        compact = true;
+        overlay.classList.add('wb-overlay--compact');
+      }
     },
     finish(result: PagePart) {
       clearTimeout(timer);

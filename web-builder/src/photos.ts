@@ -5,6 +5,7 @@
 // Sources (no API key needed): Openverse, then Wikimedia Commons.
 
 const cache = new Map<string, string>();
+const STOPWORDS = new Set(['the', 'and', 'with', 'for', 'from', 'into', 'over', 'under', 'near', 'photo', 'image', 'picture', 'of', 'at', 'on', 'in', 'a', 'an']);
 const PHOTO_RE = /photo:([^"')<>]+)/gi;
 
 interface Found {
@@ -66,6 +67,13 @@ function rank(list: Found[]): Found[] {
   return list.filter((f) => score(f) >= 0).sort((a, b) => score(b) - score(a));
 }
 
+/** Soft dark gradient: reads as a deliberate backdrop, not as a missing image. */
+const NEUTRAL =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b2f36"/><stop offset="1" stop-color="#14161a"/></linearGradient></defs><rect width="1200" height="800" fill="url(#g)"/></svg>`,
+  );
+
 function placeholder(query: string): string {
   return `https://placehold.co/1200x800/e5e7eb/6b7280?text=${encodeURIComponent(query.slice(0, 40))}`;
 }
@@ -82,10 +90,20 @@ export async function findPhoto(query: string, verify?: PhotoVerifier): Promise<
   const cached = cache.get(q);
   if (cached) return cached;
 
+  // Openverse matches titles/tags, so long descriptive queries often return nothing:
+  // try the full query, then its 3 and 2 most meaningful words, on each source.
+  const words = q.split(/\s+/).filter((w) => w.length > 2 && !STOPWORDS.has(w));
+  const variants = [...new Set([q, words.slice(0, 3).join(' '), words.slice(0, 2).join(' ')])].filter(Boolean);
+  const attempts = variants.flatMap((v) => [
+    () => searchOpenverse(v),
+    () => searchWikimedia(v),
+  ]);
+
   let firstLoadable: string | undefined;
-  for (const search of [searchOpenverse, searchWikimedia]) {
+  for (const search of attempts) {
     try {
-      const candidates = rank(await search(q)).slice(0, 4);
+      const candidates = rank(await search()).slice(0, 4);
+      if (!candidates.length) continue;
       // load + verify the candidates in parallel, then take the best-ranked one that passed
       const checks = await Promise.all(
         candidates.map(async (c) => {
@@ -104,7 +122,9 @@ export async function findPhoto(query: string, verify?: PhotoVerifier): Promise<
       // try the next source
     }
   }
-  // nothing passed the vision check: a loadable photo beats a placeholder
+  // Nothing passed the vision check. A random unverified photo can be badly off-topic
+  // (e.g. prison bars for a conference hero), so with a verifier use a neutral backdrop instead.
+  if (verify) return NEUTRAL;
   return firstLoadable ?? placeholder(q);
 }
 
