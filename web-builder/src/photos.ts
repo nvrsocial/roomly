@@ -1,0 +1,122 @@
+// Real photos for AI-generated content.
+// The model cannot know working image URLs (it used to invent Unsplash ids or fall back to
+// grey placehold.co boxes). Instead it writes a search query — src="photo:green frog on a leaf" or
+// url('photo:...') — and we resolve each query to a real, openly licensed photo.
+// Sources (no API key needed): Openverse, then Wikimedia Commons.
+
+const cache = new Map<string, string>();
+const PHOTO_RE = /photo:([^"')<>]+)/gi;
+
+interface Found {
+  url: string;
+  width?: number;
+  height?: number;
+}
+
+async function searchOpenverse(query: string): Promise<Found[]> {
+  const params = new URLSearchParams({ q: query, page_size: '8', mature: 'false' });
+  const res = await fetch(`https://api.openverse.org/v1/images/?${params}`);
+  if (!res.ok) throw new Error(`openverse ${res.status}`);
+  const json = await res.json();
+  return (json.results ?? []).map((r: any) => ({ url: r.url, width: r.width, height: r.height }));
+}
+
+async function searchWikimedia(query: string): Promise<Found[]> {
+  const params = new URLSearchParams({
+    action: 'query',
+    generator: 'search',
+    gsrsearch: `${query} filetype:bitmap`,
+    gsrnamespace: '6',
+    gsrlimit: '6',
+    prop: 'imageinfo',
+    iiprop: 'url|size',
+    iiurlwidth: '1600',
+    format: 'json',
+    origin: '*',
+  });
+  const res = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`);
+  if (!res.ok) throw new Error(`wikimedia ${res.status}`);
+  const json = await res.json();
+  return Object.values(json.query?.pages ?? {}).map((p: any) => ({
+    url: p.imageinfo?.[0]?.thumburl ?? p.imageinfo?.[0]?.url,
+    width: p.imageinfo?.[0]?.thumbwidth,
+    height: p.imageinfo?.[0]?.thumbheight,
+  }));
+}
+
+/** Checks that the browser can actually load the image (hotlink blocks, dead links...). */
+function canLoad(url: string, timeoutMs = 6000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const t = setTimeout(() => resolve(false), timeoutMs);
+    img.onload = () => (clearTimeout(t), resolve(img.naturalWidth > 0));
+    img.onerror = () => (clearTimeout(t), resolve(false));
+    img.src = url;
+  });
+}
+
+/** Prefers reasonably large, landscape-ish photos; keeps the source order otherwise. */
+function rank(list: Found[]): Found[] {
+  const score = (f: Found) => {
+    if (!f.url || /\.(svg|gif)(\?|$)/i.test(f.url)) return -1;
+    const w = f.width ?? 0;
+    const ratio = f.height ? w / f.height : 1.4;
+    return (w >= 800 ? 2 : w >= 500 ? 1 : 0) + (ratio >= 1 && ratio <= 2 ? 1 : 0);
+  };
+  return list.filter((f) => score(f) >= 0).sort((a, b) => score(b) - score(a));
+}
+
+function placeholder(query: string): string {
+  return `https://placehold.co/1200x800/e5e7eb/6b7280?text=${encodeURIComponent(query.slice(0, 40))}`;
+}
+
+/**
+ * Asks the vision model whether a photo really shows the query. Search engines match titles and
+ * tags, not pixels, so "frog" can return frog-shaped candy; the vision check filters that out.
+ */
+export type PhotoVerifier = (url: string, query: string) => Promise<boolean>;
+
+/** Finds a real photo for a short English description. Never throws. */
+export async function findPhoto(query: string, verify?: PhotoVerifier): Promise<string> {
+  const q = query.trim().toLowerCase();
+  const cached = cache.get(q);
+  if (cached) return cached;
+
+  let firstLoadable: string | undefined;
+  for (const search of [searchOpenverse, searchWikimedia]) {
+    try {
+      const candidates = rank(await search(q)).slice(0, 4);
+      // load + verify the candidates in parallel, then take the best-ranked one that passed
+      const checks = await Promise.all(
+        candidates.map(async (c) => {
+          if (!(await canLoad(c.url))) return { url: c.url, loads: false, matches: false };
+          const matches = verify ? await verify(c.url, q).catch(() => false) : true;
+          return { url: c.url, loads: true, matches };
+        }),
+      );
+      firstLoadable ??= checks.find((c) => c.loads)?.url;
+      const best = checks.find((c) => c.matches);
+      if (best) {
+        cache.set(q, best.url);
+        return best.url;
+      }
+    } catch {
+      // try the next source
+    }
+  }
+  // nothing passed the vision check: a loadable photo beats a placeholder
+  return firstLoadable ?? placeholder(q);
+}
+
+/** Replaces every photo:<query> reference in the text with a real photo URL. */
+export async function resolvePhotos(text: string, verify?: PhotoVerifier): Promise<string> {
+  const queries = [...new Set([...text.matchAll(PHOTO_RE)].map((m) => m[1].trim()))];
+  if (!queries.length) return text;
+  const urls = await Promise.all(queries.map((q) => findPhoto(q, verify)));
+  const map = new Map(queries.map((q, i) => [q, urls[i]]));
+  return text.replace(PHOTO_RE, (m, q: string) => map.get(q.trim()) ?? m);
+}
+
+export function hasPhotoQueries(text: string): boolean {
+  return /photo:/i.test(text);
+}

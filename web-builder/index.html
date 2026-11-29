@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Roomly Web Builder</title>
+  </head>
+  <body>
+    <header class="wb-bar">
+      <strong class="wb-logo">Roomly Builder</strong>
+      <form id="wb-ai" class="wb-ai">
+        <input id="wb-prompt" autocomplete="off" placeholder="AI: describe a page or a change to the selected block…" />
+        <button type="submit" id="wb-ai-btn" title="Generate / edit selection">AI</button>
+        <button type="button" id="wb-shot-btn" class="wb-secondary" title="Screenshot or mockup → page">From screenshot</button>
+        <input id="wb-shot" type="file" accept="image/*" hidden />
+      </form>
+      <span id="wb-status" class="wb-status"></span>
+      <button id="wb-save">Save</button>
+    </header>
+    <div class="wb-stage">
+      <div id="gjs"></div>
+      <div id="wb-overlay" class="wb-overlay" hidden>
+        <div class="wb-overlay-card">
+          <div class="wb-spinner"></div>
+          <div id="wb-overlay-text">Working…</div>
+          <div id="wb-overlay-timer" class="wb-overlay-timer">0s</div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
