@@ -1,4 +1,9 @@
 package com.roomly.app.event.dto;
 
-public record ChangeEventStatusRequest() {
+import com.roomly.app.event.enums.EventStatus;
+import jakarta.validation.constraints.NotNull;
+
+public record ChangeEventStatusRequest(
+        @NotNull EventStatus status
+) {
 }
