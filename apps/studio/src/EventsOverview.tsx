@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { EventAudience, EventSnapshot, EventType, Language } from '@eventscape/types';
 import { COMPANY_VENUES, eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card, PhaseBadge } from '@eventscape/ui';
+import { Badge, Button, Card, Icon, PageHead, PhaseBadge, Segmented } from '@eventscape/ui';
 
 export function EventsOverview({
   events,
@@ -25,6 +25,7 @@ export function EventsOverview({
 }) {
   const { t, loc } = useI18n();
   const [showWizard, setShowWizard] = useState(false);
+  const [audienceFilter, setAudienceFilter] = useState<'all' | 'external' | 'internal'>('all');
   const [editingSnap, setEditingSnap] = useState<EventSnapshot | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editSubtitle, setEditSubtitle] = useState('');
@@ -169,17 +170,11 @@ export function EventsOverview({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <div>
-          <h2 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 800 }}>{t('overview')}</h2>
-          <div style={{ fontSize: '0.84rem', color: 'var(--dt-text-secondary)' }}>
-            {events.length} active events · create from smart template, duplicate any past event, or edit live
-          </div>
-        </div>
-        <Button onClick={() => setShowWizard(!showWizard)}>
-          {showWizard ? '✕ Close Wizard' : `+ ${t('newEvent')}`}
-        </Button>
-      </div>
+      <PageHead
+        title="Events"
+        sub="Click an event to open it. Live events open Live control, others open the agenda."
+        right={<Button onClick={() => setShowWizard(!showWizard)}>{showWizard ? 'Close' : `+ ${t('newEvent')}`}</Button>}
+      />
 
       {showWizard ? (
         <Card highlight style={{ padding: 20 }}>
@@ -405,83 +400,51 @@ export function EventsOverview({
         </Card>
       ) : null}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 12 }}>
-        {events.map((snap) => {
+      <Segmented<'all' | 'external' | 'internal'>
+        label="Event type"
+        value={audienceFilter}
+        options={[['all', 'All events'], ['external', 'External'], ['internal', 'Internal']]}
+        onChange={setAudienceFilter}
+      />
+
+      <div className="es-ev-grid">
+        {events
+          .filter((snap) => audienceFilter === 'all' || snap.event.audience === audienceFilter)
+          .map((snap) => {
           const isActive = snap.event.id === activeEventId;
+          const stop = (e: React.MouseEvent, run: () => void) => {
+            e.stopPropagation();
+            run();
+          };
           return (
-            <Card key={snap.event.id} highlight={isActive} onClick={() => onSelectEvent(snap.event.id)}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+            <div
+              key={snap.event.id}
+              role="button"
+              tabIndex={0}
+              className={`es-ev-card ${isActive ? 'selected' : ''}`}
+              onClick={() => onSelectEvent(snap.event.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter') onSelectEvent(snap.event.id); }}
+            >
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {snap.event.phase === 'during' ? <Badge tone="magenta">Live</Badge> : <PhaseBadge phase={snap.event.phase} />}
                 <Badge tone={snap.event.audience === 'external' ? 'magenta' : 'neutral'}>
-                  {snap.event.audience.toUpperCase()} · {snap.event.type.replace('_', ' ')}
+                  {snap.event.audience === 'external' ? 'External' : 'Internal'}
                 </Badge>
-                <PhaseBadge phase={snap.event.phase} />
               </div>
-              <div style={{ fontWeight: 800, fontSize: '1.1rem', marginBottom: 4 }}>{loc(snap.event.title)}</div>
-              <div style={{ fontSize: '0.84rem', color: 'var(--dt-text-secondary)', marginBottom: 10 }}>
-                📅 {snap.event.date}{snap.event.endDate ? ` → ${snap.event.endDate}` : ''} · {snap.event.startTime}–{snap.event.endTime} · {snap.sessions.length} session(s)
-              </div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--dt-text-muted)', marginBottom: 10 }}>
-                📍 {snap.venue.name} · Code: <strong style={{ color: 'var(--dt-magenta-light)' }}>{snap.event.accessCode}</strong>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      window.open(`http://localhost:5173/?event=${encodeURIComponent(snap.event.id)}`, '_blank', 'noopener,noreferrer');
-                    }}
-                  >
-                    Participant ↗
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={snap.event.phase === 'during' ? 'live' : 'secondary'}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenLive(snap.event.id);
-                    }}
-                  >
-                    ⚡ Live
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openEditModal(snap);
-                    }}
-                    title="Edit Event Info"
-                  >
-                    ⚙ Edit
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDuplicate(snap.event.id);
-                    }}
-                    title="Duplicate as Template"
-                  >
-                    📋 Clone
-                  </Button>
-                </div>
+              <h3>{loc(snap.event.title)}</h3>
+              <div className="es-ev-meta"><Icon name="calendar" />{snap.event.date}{snap.event.endDate ? ` – ${snap.event.endDate}` : ''} · {snap.event.startTime}–{snap.event.endTime}</div>
+              <div className="es-ev-meta"><Icon name="pin" />{snap.venue.name}</div>
+              <div className="es-ev-meta"><Icon name="list" />{snap.sessions.length} sessions · code {snap.event.accessCode}</div>
+              <div className="es-ev-actions">
+                <Button size="sm" variant="ghost" onClick={(e) => stop(e, () => openEditModal(snap))}>Edit</Button>
+                <Button size="sm" variant="ghost" onClick={(e) => stop(e, () => handleDuplicate(snap.event.id))}>Clone</Button>
                 {events.length > 1 ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDelete(snap.event.id, loc(snap.event.title));
-                    }}
-                  >
-                    🗑
+                  <Button size="sm" variant="ghost" style={{ marginLeft: 'auto' }} onClick={(e) => stop(e, () => handleDelete(snap.event.id, loc(snap.event.title)))}>
+                    Delete
                   </Button>
                 ) : null}
               </div>
-            </Card>
+            </div>
           );
         })}
       </div>

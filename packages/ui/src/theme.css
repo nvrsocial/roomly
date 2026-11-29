@@ -1,53 +1,64 @@
 :root {
   --dt-magenta: #e20074;
-  --dt-magenta-hover: #c30064;
-  --dt-magenta-light: #ff4fa8;
-  --dt-magenta-soft: rgba(226, 0, 116, 0.16);
-  --dt-magenta-border: rgba(226, 0, 116, 0.42);
-  --dt-live: #00d084;
-  --dt-live-soft: rgba(0, 208, 132, 0.14);
-  --dt-warn: #ff9f1c;
-  --dt-warn-soft: rgba(255, 159, 28, 0.16);
-  --dt-danger: #ff3b5c;
-  --dt-danger-soft: rgba(255, 59, 92, 0.16);
+  --dt-magenta-hover: #c00063;
   --dt-radius-sm: 8px;
   --dt-radius-md: 12px;
-  --dt-radius-lg: 18px;
-  --dt-font-sans: 'TeleNeo', 'Plus Jakarta Sans', 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --dt-radius-lg: 14px;
+  --dt-font-sans: 'Figtree', 'TeleNeo', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --dt-ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Light is the default: white surfaces on light grey, black text, magenta only for
+   main actions, the active place and "live". Same look as the EventScape admin. */
 :root,
-[data-theme='dark'] {
-  --dt-bg: #07070c;
-  --dt-bg-elevated: #111119;
-  --dt-bg-card: #151520;
-  --dt-bg-card-hover: #1c1c2b;
-  --dt-bg-input: #0e0e15;
-  --dt-border: rgba(255, 255, 255, 0.1);
-  --dt-border-strong: rgba(255, 255, 255, 0.22);
-  --dt-text: #ffffff;
-  --dt-text-secondary: #b9b9cc;
-  --dt-text-muted: #7f7f99;
-  --dt-hero-bg: radial-gradient(circle at 82% 8%, rgba(226, 0, 116, 0.42) 0%, rgba(110, 0, 56, 0.24) 36%, rgba(7, 7, 12, 0.96) 76%),
-    linear-gradient(145deg, #1a0411 0%, #07070c 60%);
-  --dt-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
-  color-scheme: dark;
-}
-
 [data-theme='light'] {
-  --dt-bg: #f4f4f8;
+  --dt-bg: #f4f4f4;
   --dt-bg-elevated: #ffffff;
   --dt-bg-card: #ffffff;
-  --dt-bg-card-hover: #fafafc;
-  --dt-bg-input: #f8f8fb;
-  --dt-border: #e1e1ea;
-  --dt-border-strong: #c7c7d6;
-  --dt-text: #121219;
-  --dt-text-secondary: #4a4a5e;
-  --dt-text-muted: #737388;
-  --dt-hero-bg: linear-gradient(135deg, #ffffff 0%, #fff0f7 65%, #ffe0ef 100%);
-  --dt-shadow: 0 10px 28px rgba(18, 18, 25, 0.08);
+  --dt-bg-card-hover: #fafafa;
+  --dt-bg-input: #f7f7f7;
+  --dt-border: #e3e3e3;
+  --dt-border-strong: #cfcfcf;
+  --dt-text: #191919;
+  --dt-text-secondary: #4b4b4b;
+  --dt-text-muted: #6b6b6b;
+  --dt-magenta-light: #c00063;          /* magenta used as text: 6:1 on white */
+  --dt-magenta-soft: #fce6f2;
+  --dt-magenta-border: #f3b3d4;
+  --dt-live: #0a7a4a;
+  --dt-live-soft: #e3f4ea;
+  --dt-warn: #a35a00;
+  --dt-warn-soft: #fff1dc;
+  --dt-danger: #c4213f;
+  --dt-danger-soft: #fde8ec;
+  --dt-hero-bg: #e20074;
+  --dt-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 8px 24px -12px rgba(0, 0, 0, 0.16);
   color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --dt-bg: #0e0e12;
+  --dt-bg-elevated: #16161b;
+  --dt-bg-card: #1a1a20;
+  --dt-bg-card-hover: #202027;
+  --dt-bg-input: #121217;
+  --dt-border: rgba(255, 255, 255, 0.1);
+  --dt-border-strong: rgba(255, 255, 255, 0.2);
+  --dt-text: #ffffff;
+  --dt-text-secondary: #c2c2cc;
+  --dt-text-muted: #8f8f9c;
+  --dt-magenta-light: #ff5cad;
+  --dt-magenta-soft: rgba(226, 0, 116, 0.18);
+  --dt-magenta-border: rgba(226, 0, 116, 0.45);
+  --dt-live: #2bd98f;
+  --dt-live-soft: rgba(43, 217, 143, 0.14);
+  --dt-warn: #ffb44d;
+  --dt-warn-soft: rgba(255, 180, 77, 0.16);
+  --dt-danger: #ff6b84;
+  --dt-danger-soft: rgba(255, 107, 132, 0.16);
+  --dt-hero-bg: #e20074;
+  --dt-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
 }
 
 [data-scale='large'] {
@@ -78,18 +89,26 @@
 body {
   margin: 0;
   font-family: var(--dt-font-sans);
+  font-size: 15px;
+  line-height: 1.5;
   background: var(--dt-bg);
   color: var(--dt-text);
   -webkit-font-smoothing: antialiased;
 }
 
+::selection { background: var(--dt-magenta); color: #fff; }
+:focus-visible { outline: 2px solid var(--dt-magenta); outline-offset: 2px; border-radius: 6px; }
+* { scrollbar-width: thin; scrollbar-color: var(--dt-border-strong) transparent; }
+h1, h2, h3 { letter-spacing: -0.015em; }
+input, select, textarea { font: inherit; }
+
 .dt-tabular {
   font-variant-numeric: tabular-nums;
 }
 
+/* Was a magenta dot grid; kept as a class name, but quiet: the light look has no decoration. */
 .dt-network-dots {
-  background-image: radial-gradient(rgba(226, 0, 116, 0.25) 1px, transparent 1px);
-  background-size: 22px 22px;
+  background-image: none;
 }
 
 .dt-scrollbar::-webkit-scrollbar {
@@ -145,4 +164,43 @@ body {
   .dt-builder-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------- Buttons: hover and press (the inline styles set the resting state) ---------- */
+.dt-btn:not(:disabled):active { transform: scale(0.97); }
+.dt-btn-primary:not(:disabled):hover { background: var(--dt-magenta-hover) !important; }
+.dt-btn-secondary:not(:disabled):hover { border-color: var(--dt-magenta) !important; color: var(--dt-magenta-light) !important; }
+.dt-btn-ghost:not(:disabled):hover { background: var(--dt-bg-input) !important; color: var(--dt-text) !important; }
+.dt-btn-danger:not(:disabled):hover, .dt-btn-live:not(:disabled):hover { filter: brightness(0.97); }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+/* ---------- Shared Studio pieces ---------- */
+.dt-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.dt-page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin: 8px 0 20px; flex-wrap: wrap; }
+.dt-page-head h1 { margin: 0; font-size: 30px; font-weight: 800; line-height: 1.1; letter-spacing: -0.025em; }
+.dt-page-head p { margin: 4px 0 0; color: var(--dt-text-secondary); max-width: 64ch; }
+.dt-page-head-right { display: flex; gap: 8px; align-items: center; }
+.dt-segmented { align-self: flex-start; width: max-content; display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--dt-bg-input); border: 1px solid var(--dt-border); }
+.dt-segmented button { border: 0; background: none; padding: 6px 16px; border-radius: 999px; font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--dt-text-secondary); cursor: pointer; transition: background 0.2s var(--dt-ease), color 0.2s; }
+.dt-segmented button:hover:not(.active) { color: var(--dt-text); }
+.dt-segmented button.active { background: var(--dt-magenta); color: #fff; }
+.dt-builder-grid > .dt-page-head { grid-column: 1 / -1; margin-bottom: 4px; }
+.dt-page-head { margin-bottom: 4px; }
+
+/* The event header on the participant site is a magenta island: white text, white-tinted chips. */
+.dt-hero {
+  color: #ffffff;
+  --dt-text: #ffffff;
+  --dt-text-secondary: rgba(255, 255, 255, 0.9);
+  --dt-magenta-light: #ffffff;
+  --dt-magenta-soft: rgba(255, 255, 255, 0.2);
+  --dt-bg-input: rgba(255, 255, 255, 0.16);
+  --dt-border: rgba(255, 255, 255, 0.28);
+  --dt-live: #ffffff;
+  --dt-live-soft: rgba(255, 255, 255, 0.2);
+  --dt-warn: #ffffff;
+  --dt-warn-soft: rgba(255, 255, 255, 0.2);
 }

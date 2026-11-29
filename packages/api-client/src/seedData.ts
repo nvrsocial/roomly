@@ -137,9 +137,9 @@ export function createInitialSnapshots(): EventSnapshot[] {
       accessCode: 'TF2027',
       venueId: 'venue-bct',
       theme: {
-        mode: 'dark',
+        mode: 'light',
         primaryColor: '#e20074',
-        accentGlow: true,
+        accentGlow: false,
         logoText: 'TECH FORWARD',
       },
       owners: ['Alexandra Kostelnikova', 'Robert Ondejka'],

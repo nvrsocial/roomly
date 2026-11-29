@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import '@eventscape/ui/src/theme.css';
+import './studio.css';
 import { App } from './App';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

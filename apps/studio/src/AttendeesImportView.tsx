@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import type { EventSnapshot, ImportPreviewRow } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card } from '@eventscape/ui';
+import { Badge, Button, Card, PageHead } from '@eventscape/ui';
 
 export function AttendeesImportView({
   snapshot,
@@ -74,6 +74,7 @@ export function AttendeesImportView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <PageHead title="Attendance" sub="Who is coming. Import the registration export; the list below is what the event site knows." />
       <Card>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
           <div>

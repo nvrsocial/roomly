@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { BlockAudience, EventPhase, EventSnapshot, Language, SiteBlock, ThemeMode } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
 import { I18nProvider, useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card } from '@eventscape/ui';
+import { Badge, Button, Card, PageHead } from '@eventscape/ui';
 import { BLOCK_CATALOG, BlockListRenderer } from '@eventscape/blocks';
 
 export function SiteBuilderView({
@@ -141,6 +141,7 @@ export function SiteBuilderView({
 
   return (
     <div className="dt-builder-grid">
+      <PageHead title="Site builder" sub="The participant site is a list of blocks. The phone shows it live." />
       <Card>
         <div style={{ fontWeight: 800, marginBottom: 8 }}>{t('blockLibrary')}</div>
         <div style={{ display: 'grid', gap: 6, maxHeight: 580, overflowY: 'auto' }} className="dt-scrollbar">

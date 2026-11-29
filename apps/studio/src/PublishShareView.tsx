@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { EventSnapshot } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card, QrCodeBox } from '@eventscape/ui';
+import { Badge, Button, Card, QrCodeBox, PageHead } from '@eventscape/ui';
 
 export function PublishShareView({
   snapshot,
@@ -86,6 +86,7 @@ export function PublishShareView({
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      <PageHead title="Publish & QR" sub="Share the participant site: link, access code, QR posters for the doors." />
       <Card highlight>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
           <div style={{ flex: 1, minWidth: 240 }}>

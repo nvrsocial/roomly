@@ -2,8 +2,35 @@ import React, { useEffect, useState } from 'react';
 import type { EventPhase, EventSnapshot, SessionStatus } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card, SessionStatusBadge, TimeDisplay } from '@eventscape/ui';
+import { Badge, Button, Icon, PageHead, Segmented, SessionStatusBadge, TimeDisplay } from '@eventscape/ui';
 
+type Severity = 'info' | 'warning' | 'urgent';
+
+const QUICK_TEMPLATES = [
+  {
+    label: 'Coffee ready',
+    en: 'Fresh coffee and snacks are ready in the main lobby.',
+    sk: 'Čerstvá káva a občerstvenie sú pripravené v hlavnej hale.',
+    de: 'Frischer Kaffee und Snacks stehen in der Lobby bereit.',
+  },
+  {
+    label: '5 min warning',
+    en: 'Next main stage session starts in 5 minutes!',
+    sk: 'Ďalšia prednáška v hlavnej sále začína o 5 minút!',
+    de: 'Die nächste Hauptsession beginnt in 5 Minuten!',
+  },
+  {
+    label: 'Rate the event',
+    en: 'Thank you for joining! Share 1-tap feedback on the Home tab.',
+    sk: 'Ďakujeme za účasť! Ohodnoťte podujatie jedným klikom na Domove.',
+    de: 'Danke für Ihre Teilnahme! Geben Sie uns kurz Feedback auf der Startseite.',
+  },
+];
+
+/**
+ * Live control, kept calm: one row per session with the three delays and Cancel.
+ * Room moves and manual Live/Done sit behind "⋯". Past sessions are folded away.
+ */
 export function LiveControlView({
   snapshot,
   onUpdated,
@@ -14,28 +41,17 @@ export function LiveControlView({
   const { t, loc } = useI18n();
   const [shiftFollowing, setShiftFollowing] = useState(false);
   const [undoSeconds, setUndoSeconds] = useState(0);
-  const [annEn, setAnnEn] = useState('');
-  const [annSk, setAnnSk] = useState('');
-  const [annDe, setAnnDe] = useState('');
-  const [severity, setSeverity] = useState<'info' | 'warning' | 'urgent'>('warning');
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [moreId, setMoreId] = useState<string | null>(null);
 
   useEffect(() => {
     if (undoSeconds <= 0) return;
-    const timer = setInterval(() => {
-      setUndoSeconds((s) => (s > 0 ? s - 1 : 0));
-    }, 1000);
+    const timer = setInterval(() => setUndoSeconds((s) => (s > 0 ? s - 1 : 0)), 1000);
     return () => clearInterval(timer);
   }, [undoSeconds]);
 
-  const applyDelay = async (
-    sessionId: string,
-    opts: { deltaMin?: number; status?: SessionStatus; roomId?: string }
-  ) => {
-    const next = await eventscapeApi.delaySession(snapshot.event.id, {
-      ...opts,
-      sessionId,
-      shiftFollowing,
-    });
+  const applyDelay = async (sessionId: string, opts: { deltaMin?: number; status?: SessionStatus; roomId?: string }) => {
+    const next = await eventscapeApi.delaySession(snapshot.event.id, { ...opts, sessionId, shiftFollowing });
     setUndoSeconds(30);
     onUpdated(next);
   };
@@ -46,242 +62,173 @@ export function LiveControlView({
     onUpdated(next);
   };
 
-  const handleAutoTranslate = () => {
-    if (!annEn.trim()) return;
-    setAnnSk(`[SK] ${annEn.trim()}`);
-    setAnnDe(`[DE] ${annEn.trim()}`);
-  };
+  const setPhase = async (phase: EventPhase) => onUpdated(await eventscapeApi.setPhase(snapshot.event.id, phase));
 
-  const quickTemplates = [
-    {
-      label: '☕ Coffee Ready',
-      en: 'Fresh coffee and snacks are ready in the main lobby.',
-      sk: 'Čerstvá káva a občerstvenie sú pripravené v hlavnej hale.',
-      de: 'Frischer Kaffee und Snacks stehen in der Lobby bereit.',
-    },
-    {
-      label: '📣 5 Min Warning',
-      en: 'Next main stage session starts in 5 minutes!',
-      sk: 'Ďalšia prednáška v hlavnej sále začína o 5 minút!',
-      de: 'Die nächste Hauptsession beginnt in 5 Minuten!',
-    },
-    {
-      label: '⭐ Rate Event',
-      en: 'Thank you for joining! Share 1-tap feedback on the Home tab.',
-      sk: 'Ďakujeme za účasť! Ohodnoťte podujatie jedným klikom na Domove.',
-      de: 'Danke für Ihre Teilnahme! Geben Sie uns kurz Feedback auf der Startseite.',
-    },
-  ];
+  const roomName = (roomId: string) => snapshot.venue.rooms.find((r) => r.id === roomId)?.name ?? '';
+  const earlier = snapshot.sessions.filter((s) => s.status === 'done');
+  const current = snapshot.sessions.filter((s) => s.status !== 'done');
 
-  const handleRemoveAnnouncement = async (annId: string) => {
-    const next = await eventscapeApi.deleteAnnouncement(snapshot.event.id, annId);
-    onUpdated(next);
-  };
+  const row = (s: EventSnapshot['sessions'][number]) => (
+    <div key={s.id}>
+      <div className={`es-row is-${s.status}`}>
+        <TimeDisplay
+          startTime={s.startTime}
+          endTime={s.endTime}
+          originalStartTime={s.originalStartTime}
+          originalEndTime={s.originalEndTime}
+          delayMin={s.delayMin}
+        />
+        <div style={{ minWidth: 0 }}>
+          <div className="es-row-title">{loc(s.title)}</div>
+          <div className="es-row-sub">{roomName(s.roomId)}</div>
+        </div>
+        <SessionStatusBadge status={s.status} delayMin={s.delayMin} />
+        <div className="es-row-actions">
+          {[5, 10, 15].map((m) => (
+            <Button key={m} size="sm" variant="secondary" onClick={() => applyDelay(s.id, { deltaMin: m })}>+{m}</Button>
+          ))}
+          <Button size="sm" variant="ghost" onClick={() => applyDelay(s.id, { status: 'cancelled' })}>Cancel</Button>
+          <button className="es-icon-btn" aria-label="More actions" aria-expanded={moreId === s.id} onClick={() => setMoreId(moreId === s.id ? null : s.id)}>⋯</button>
+        </div>
+      </div>
+      {moreId === s.id ? (
+        <div className="es-row" style={{ gridTemplateColumns: '96px 1fr', background: 'var(--dt-bg-input)' }}>
+          <span className="es-muted">Move / set</span>
+          <div className="es-row-actions" style={{ flexWrap: 'wrap' }}>
+            <select className="es-input" style={{ width: 'auto' }} value={s.roomId} onChange={(e) => applyDelay(s.id, { roomId: e.target.value })} aria-label="Room">
+              {snapshot.venue.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+            <Button size="sm" variant="secondary" onClick={() => applyDelay(s.id, { status: 'live' })}>Mark live</Button>
+            <Button size="sm" variant="secondary" onClick={() => applyDelay(s.id, { status: 'done' })}>Mark done</Button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
 
-  const sendAnnouncement = async (e: React.FormEvent) => {
+  return (
+    <div className="es-page">
+      <PageHead
+        title={t('liveControl')}
+        sub="Every change reaches participants in about a second."
+        right={
+          <Segmented<EventPhase>
+            label="Event phase"
+            value={snapshot.event.phase}
+            options={[['before', 'Before'], ['during', 'During'], ['after', 'After']]}
+            onChange={setPhase}
+          />
+        }
+      />
+
+      <div className="es-toolbar">
+        <label className="es-toggle">
+          <input type="checkbox" checked={shiftFollowing} onChange={(e) => setShiftFollowing(e.target.checked)} />
+          {t('shiftFollowing')}
+        </label>
+        {undoSeconds > 0 ? (
+          <Button size="sm" variant="secondary" onClick={handleUndo}><Icon name="undo" /> Undo last change ({undoSeconds}s)</Button>
+        ) : (
+          <Badge tone={snapshot.event.published ? 'live' : 'neutral'}>{snapshot.event.published ? 'Published' : 'Draft'}</Badge>
+        )}
+      </div>
+
+      {snapshot.sessions.length === 0 ? (
+        <p className="es-muted">This event has no sessions yet. Add them in Agenda, then control delays and room moves here.</p>
+      ) : (
+        <div className="es-list">
+          {earlier.length > 0 ? (
+            <button className="es-fold" onClick={() => setShowEarlier(!showEarlier)} aria-expanded={showEarlier}>
+              <Icon name={showEarlier ? 'up' : 'down'} /> {showEarlier ? 'Hide' : 'Show'} {earlier.length} earlier session{earlier.length === 1 ? '' : 's'}
+            </button>
+          ) : null}
+          {showEarlier ? earlier.map(row) : null}
+          {current.map(row)}
+        </div>
+      )}
+
+      <AnnouncementComposer snapshot={snapshot} onUpdated={onUpdated} />
+    </div>
+  );
+}
+
+/** One text field. SK and DE are filled by a template or the translate button, and can be edited on demand. */
+function AnnouncementComposer({ snapshot, onUpdated }: { snapshot: EventSnapshot; onUpdated: (snap: EventSnapshot) => void }) {
+  const { t, loc } = useI18n();
+  const [en, setEn] = useState('');
+  const [sk, setSk] = useState('');
+  const [de, setDe] = useState('');
+  const [severity, setSeverity] = useState<Severity>('warning');
+  const [showTranslations, setShowTranslations] = useState(false);
+
+  const send = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!annEn.trim()) return;
+    if (!en.trim()) return;
     const next = await eventscapeApi.addAnnouncement(snapshot.event.id, {
-      message: {
-        en: annEn.trim(),
-        sk: annSk.trim() || annEn.trim(),
-        de: annDe.trim() || annEn.trim(),
-      },
+      message: { en: en.trim(), sk: sk.trim() || en.trim(), de: de.trim() || en.trim() },
       audience: 'all',
       severity,
       author: 'Live Operations',
     });
-    setAnnEn('');
-    setAnnSk('');
-    setAnnDe('');
+    setEn('');
+    setSk('');
+    setDe('');
     onUpdated(next);
   };
 
-  const setPhase = async (phase: EventPhase) => {
-    const next = await eventscapeApi.setPhase(snapshot.event.id, phase);
-    onUpdated(next);
-  };
-
-  const togglePublished = async () => {
-    const next = await eventscapeApi.updateEventMeta(snapshot.event.id, {
-      published: !snapshot.event.published,
-    });
-    onUpdated(next);
-  };
+  const remove = async (annId: string) => onUpdated(await eventscapeApi.deleteAnnouncement(snapshot.event.id, annId));
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <Card>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800 }}>⚡ {t('liveControl')}</h2>
-            <div style={{ fontSize: '0.82rem', color: 'var(--dt-text-secondary)' }}>
-              Changes propagate to all participant browsers in &lt; 1s via SSE.
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            <Button
-              size="sm"
-              variant={snapshot.event.published ? 'live' : 'secondary'}
-              onClick={togglePublished}
-            >
-              {snapshot.event.published ? '● Published' : '○ Draft (Click to Publish)'}
-            </Button>
-            {(['before', 'during', 'after'] as EventPhase[]).map((p) => (
-              <Button
-                key={p}
-                size="sm"
-                variant={snapshot.event.phase === p ? 'primary' : 'secondary'}
-                onClick={() => setPhase(p)}
-              >
-                {p.toUpperCase()}
-              </Button>
-            ))}
-            {undoSeconds > 0 ? (
-              <Button size="sm" variant="danger" onClick={handleUndo}>
-                ↶ {t('undoAvailable')} ({undoSeconds}s)
-              </Button>
-            ) : null}
-          </div>
+    <section className="es-panel">
+      <h2><Icon name="live" /> {t('sendAnnouncement')}</h2>
+      <form onSubmit={send} style={{ display: 'grid', gap: 12 }}>
+        <div className="es-chips">
+          {QUICK_TEMPLATES.map((tpl) => (
+            <button key={tpl.label} type="button" className="es-chip" onClick={() => { setEn(tpl.en); setSk(tpl.sk); setDe(tpl.de); }}>
+              {tpl.label}
+            </button>
+          ))}
         </div>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: '0.84rem', cursor: 'pointer' }}>
-          <input
-            type="checkbox"
-            checked={shiftFollowing}
-            onChange={(e) => setShiftFollowing(e.target.checked)}
-          />
-          {t('shiftFollowing')}
-        </label>
-      </Card>
-
-      {snapshot.sessions.length === 0 ? (
-        <Card>
-          <div style={{ fontSize: '0.9rem', color: 'var(--dt-text-secondary)' }}>
-            This event has no sessions yet. Add sessions in <strong>2. Agenda</strong> first, then control delays and room moves here.
-          </div>
-        </Card>
-      ) : null}
-
-      <div style={{ display: 'grid', gap: 10 }}>
-        {snapshot.sessions.map((s) => (
-          <Card key={s.id} highlight={s.status === 'live'}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                  <SessionStatusBadge status={s.status} delayMin={s.delayMin} />
-                  <TimeDisplay
-                    startTime={s.startTime}
-                    endTime={s.endTime}
-                    originalStartTime={s.originalStartTime}
-                    originalEndTime={s.originalEndTime}
-                    delayMin={s.delayMin}
-                  />
-                </div>
-                <div style={{ fontWeight: 700, fontSize: '1rem' }}>{loc(s.title)}</div>
-              </div>
-
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                <Button size="sm" variant="secondary" onClick={() => applyDelay(s.id, { deltaMin: 5 })}>+5m</Button>
-                <Button size="sm" variant="primary" onClick={() => applyDelay(s.id, { deltaMin: 10 })}>+10m</Button>
-                <Button size="sm" variant="secondary" onClick={() => applyDelay(s.id, { deltaMin: 15 })}>+15m</Button>
-                <select
-                  value={s.roomId}
-                  onChange={(e) => applyDelay(s.id, { roomId: e.target.value })}
-                  style={{
-                    padding: '5px 8px',
-                    borderRadius: 8,
-                    border: '1px solid var(--dt-border-strong)',
-                    background: 'var(--dt-bg-input)',
-                    color: 'var(--dt-text)',
-                    fontSize: '0.8rem',
-                  }}
-                >
-                  {snapshot.venue.rooms.map((r) => (
-                    <option key={r.id} value={r.id}>{r.name}</option>
-                  ))}
-                </select>
-                <Button size="sm" variant="live" onClick={() => applyDelay(s.id, { status: 'live' })}>Live</Button>
-                <Button size="sm" variant="secondary" onClick={() => applyDelay(s.id, { status: 'done' })}>Done</Button>
-                <Button size="sm" variant="danger" onClick={() => applyDelay(s.id, { status: 'cancelled' })}>Cancel</Button>
-              </div>
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      <Card highlight>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-          <div style={{ fontWeight: 800 }}>📢 {t('sendAnnouncement')}</div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {quickTemplates.map((tpl) => (
-              <Button
-                key={tpl.label}
-                size="sm"
-                variant="ghost"
-                type="button"
-                onClick={() => {
-                  setAnnEn(tpl.en);
-                  setAnnSk(tpl.sk);
-                  setAnnDe(tpl.de);
-                }}
-              >
-                {tpl.label}
-              </Button>
-            ))}
-            <Button size="sm" variant="secondary" type="button" onClick={handleAutoTranslate}>
-              ✦ {t('autoTranslate')}
-            </Button>
-          </div>
-        </div>
-        <form onSubmit={sendAnnouncement} style={{ display: 'grid', gap: 8 }}>
-          <input
-            value={annEn}
-            onChange={(e) => setAnnEn(e.target.value)}
-            placeholder="English announcement (e.g. Lunch moved +10 min to 12:10 at Canteen Platz)"
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--dt-border-strong)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)' }}
-          />
+        <textarea
+          className="es-input"
+          rows={2}
+          value={en}
+          onChange={(e) => setEn(e.target.value)}
+          placeholder="e.g. Lunch moves 10 minutes later, to 12:10 at Canteen Platz."
+        />
+        {showTranslations ? (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <input
-              value={annSk}
-              onChange={(e) => setAnnSk(e.target.value)}
-              placeholder="Slovak (auto-translated or custom)"
-              style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)' }}
-            />
-            <input
-              value={annDe}
-              onChange={(e) => setAnnDe(e.target.value)}
-              placeholder="German (auto-translated or custom)"
-              style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)' }}
-            />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <select
-              value={severity}
-              onChange={(e) => setSeverity(e.target.value as 'info' | 'warning' | 'urgent')}
-              style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)' }}
-            >
-              <option value="info">Info Banner</option>
-              <option value="warning">Schedule Warning</option>
-              <option value="urgent">Urgent Alert</option>
-            </select>
-            <Button type="submit">{t('sendAnnouncement')}</Button>
-          </div>
-        </form>
-
-        {snapshot.announcements.length > 0 ? (
-          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--dt-border)', display: 'grid', gap: 6 }}>
-            <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--dt-text-muted)' }}>
-              Active Banners ({snapshot.announcements.length})
-            </div>
-            {snapshot.announcements.map((ann) => (
-              <div key={ann.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: 'var(--dt-bg-input)', fontSize: '0.82rem' }}>
-                <span><strong>[{ann.severity.toUpperCase()}]</strong> {loc(ann.message)}</span>
-                <Button size="sm" variant="ghost" onClick={() => handleRemoveAnnouncement(ann.id)}>Remove</Button>
-              </div>
-            ))}
+            <input className="es-input" value={sk} onChange={(e) => setSk(e.target.value)} placeholder="Slovak (empty = English text)" />
+            <input className="es-input" value={de} onChange={(e) => setDe(e.target.value)} placeholder="German (empty = English text)" />
           </div>
         ) : null}
-      </Card>
-    </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Segmented<Severity>
+              label="Banner type"
+              value={severity}
+              options={[['info', 'Info'], ['warning', 'Change'], ['urgent', 'Urgent']]}
+              onChange={setSeverity}
+            />
+            <button type="button" className="es-link" onClick={() => setShowTranslations(!showTranslations)}>
+              {showTranslations ? 'Hide SK / DE' : 'Edit SK / DE'}
+            </button>
+          </div>
+          <Button type="submit" disabled={!en.trim()}><Icon name="send" /> Send to everyone</Button>
+        </div>
+      </form>
+
+      {snapshot.announcements.length > 0 ? (
+        <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--dt-border)', display: 'grid', gap: 6 }}>
+          <div className="es-muted" style={{ fontWeight: 600 }}>On the event site now · {snapshot.announcements.length}</div>
+          {snapshot.announcements.map((ann) => (
+            <div key={ann.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: '0.88rem' }}>
+              <span><Badge tone={ann.severity === 'urgent' ? 'danger' : ann.severity === 'warning' ? 'warn' : 'neutral'}>{ann.severity}</Badge> {loc(ann.message)}</span>
+              <Button size="sm" variant="ghost" onClick={() => remove(ann.id)}>Remove</Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </section>
   );
 }

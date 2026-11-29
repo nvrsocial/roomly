@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { EventSnapshot, Session } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card } from '@eventscape/ui';
+import { Badge, Button, Card, PageHead } from '@eventscape/ui';
 
 export function AgendaEditorView({
   snapshot,
@@ -13,6 +13,8 @@ export function AgendaEditorView({
 }) {
   const { t, loc } = useI18n();
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [showPaste, setShowPaste] = useState(false);
   const [titleEn, setTitleEn] = useState('');
   const [titleSk, setTitleSk] = useState('');
   const [titleDe, setTitleDe] = useState('');
@@ -85,6 +87,11 @@ export function AgendaEditorView({
     setDescEn('');
     setTeamsUrl('');
     setSpeakerIds([]);
+  };
+
+  const resetFormAndClose = () => {
+    resetForm();
+    setShowForm(false);
   };
 
   const [sessionError, setSessionError] = useState('');
@@ -167,9 +174,22 @@ export function AgendaEditorView({
     onUpdated(next);
   };
 
+  const formOpen = showForm || Boolean(editingId);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <Card highlight={Boolean(editingId)}>
+      <PageHead
+        title={t('agendaEditor')}
+        sub={`${snapshot.sessions.length} sessions in ${snapshot.venue.rooms.length} rooms. Changes show on the participant site at once.`}
+        right={
+          <>
+            <Button variant="secondary" onClick={() => setShowPaste(!showPaste)}>{showPaste ? 'Close paste' : 'Paste a schedule'}</Button>
+            <Button onClick={() => (formOpen ? resetFormAndClose() : setShowForm(true))}>{formOpen ? 'Close form' : `+ ${t('addSession')}`}</Button>
+          </>
+        }
+      />
+
+      {formOpen ? (
+        <Card highlight={Boolean(editingId)}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
           <div style={{ fontWeight: 800 }}>
             {editingId ? '✎ Edit Session' : `+ ${t('addSession')}`}
@@ -228,9 +248,74 @@ export function AgendaEditorView({
         </form>
       </Card>
 
+      ) : null}
+
+      {showPaste ? (
+      <Card>
+        <div style={{ fontWeight: 800, marginBottom: 6 }}>{t('pasteTable')}</div>
+        <div style={{ fontSize: '0.8rem', color: 'var(--dt-text-secondary)', marginBottom: 8 }}>
+          Format: <code>HH:mm-HH:mm | Title | Room Name</code> (tab, pipe, or semicolon separated)
+        </div>
+        <textarea rows={2} value={rawTable} onChange={(e) => setRawTable(e.target.value)} style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid var(--dt-border-strong)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontFamily: 'monospace', marginBottom: 8 }} />
+        <Button size="sm" variant="secondary" onClick={handleImportTable}>
+          ✦ {t('parseWithAi')}
+        </Button>
+      </Card>
+
+      ) : null}
+
+      <Card>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+          <div style={{ fontWeight: 800 }}>Schedule ({snapshot.sessions.length})</div>
+          {conflictSessionIds.size > 0 ? (
+            <Badge tone="danger">⚠ {conflictSessionIds.size} session(s) have room/speaker overlap</Badge>
+          ) : null}
+        </div>
+        {snapshot.sessions.length === 0 ? (
+          <div style={{ fontSize: '0.86rem', color: 'var(--dt-text-secondary)' }}>
+            No sessions yet. Add one above or paste a schedule table!
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gap: 8 }}>
+            {snapshot.sessions.map((s) => {
+              const room = snapshot.venue.rooms.find((r) => r.id === s.roomId);
+              const hasConflict = conflictSessionIds.has(s.id);
+              return (
+                <div
+                  key={s.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    border: hasConflict ? '1px solid var(--dt-danger)' : '1px solid var(--dt-border)',
+                    background: 'var(--dt-bg-input)',
+                  }}
+                >
+                  <div>
+                    <span className="dt-tabular" style={{ fontWeight: 800, color: 'var(--dt-magenta-light)', marginRight: 10 }}>
+                      {s.startTime}–{s.endTime}
+                    </span>
+                    <strong>{loc(s.title)}</strong>
+                    {hasConflict ? <span style={{ marginLeft: 8, color: 'var(--dt-danger)', fontSize: '0.76rem', fontWeight: 700 }}>⚠ Conflict</span> : null}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Badge tone="neutral">{room?.name || s.roomId}</Badge>
+                    <Button size="sm" variant="secondary" onClick={() => startEdit(s)}>Edit</Button>
+                    <Button size="sm" variant="ghost" onClick={() => handleDelete(s.id)}>✕</Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14 }}>
         <Card>
-          <div style={{ fontWeight: 800, marginBottom: 8 }}>👤 Speakers ({snapshot.speakers.length})</div>
+          <div style={{ fontWeight: 800, marginBottom: 8 }}>Speakers ({snapshot.speakers.length})</div>
           <form onSubmit={handleAddSpeaker} style={{ display: 'grid', gap: 6, marginBottom: 10 }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
               <input value={spkName} onChange={(e) => setSpkName(e.target.value)} placeholder="Speaker name *" style={{ padding: '7px 9px', borderRadius: 8, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.84rem' }} />
@@ -252,7 +337,7 @@ export function AgendaEditorView({
         </Card>
 
         <Card>
-          <div style={{ fontWeight: 800, marginBottom: 8 }}>📍 Rooms & Text Directions ({snapshot.venue.rooms.length})</div>
+          <div style={{ fontWeight: 800, marginBottom: 8 }}>Rooms and directions ({snapshot.venue.rooms.length})</div>
           <form onSubmit={handleAddRoom} style={{ display: 'grid', gap: 6, marginBottom: 10 }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
               <input value={newRoomName} onChange={(e) => setNewRoomName(e.target.value)} placeholder="Room name *" style={{ padding: '7px 9px', borderRadius: 8, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.84rem' }} />
@@ -290,65 +375,6 @@ export function AgendaEditorView({
         </Card>
       </div>
 
-      <Card>
-        <div style={{ fontWeight: 800, marginBottom: 6 }}>{t('pasteTable')}</div>
-        <div style={{ fontSize: '0.8rem', color: 'var(--dt-text-secondary)', marginBottom: 8 }}>
-          Format: <code>HH:mm-HH:mm | Title | Room Name</code> (tab, pipe, or semicolon separated)
-        </div>
-        <textarea rows={2} value={rawTable} onChange={(e) => setRawTable(e.target.value)} style={{ width: '100%', padding: 10, borderRadius: 8, border: '1px solid var(--dt-border-strong)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontFamily: 'monospace', marginBottom: 8 }} />
-        <Button size="sm" variant="secondary" onClick={handleImportTable}>
-          ✦ {t('parseWithAi')}
-        </Button>
-      </Card>
-
-      <Card>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <div style={{ fontWeight: 800 }}>Current Schedule ({snapshot.sessions.length})</div>
-          {conflictSessionIds.size > 0 ? (
-            <Badge tone="danger">⚠ {conflictSessionIds.size} session(s) have room/speaker overlap</Badge>
-          ) : null}
-        </div>
-        {snapshot.sessions.length === 0 ? (
-          <div style={{ fontSize: '0.86rem', color: 'var(--dt-text-secondary)' }}>
-            No sessions yet. Add one above or paste a schedule table!
-          </div>
-        ) : (
-          <div style={{ display: 'grid', gap: 8 }}>
-            {snapshot.sessions.map((s) => {
-              const room = snapshot.venue.rooms.find((r) => r.id === s.roomId);
-              const hasConflict = conflictSessionIds.has(s.id);
-              return (
-                <div
-                  key={s.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    border: hasConflict ? '1px solid var(--dt-danger)' : '1px solid var(--dt-border)',
-                    background: 'var(--dt-bg-input)',
-                  }}
-                >
-                  <div>
-                    <span className="dt-tabular" style={{ fontWeight: 800, color: 'var(--dt-magenta-light)', marginRight: 10 }}>
-                      {s.startTime}–{s.endTime}
-                    </span>
-                    <strong>{loc(s.title)}</strong>
-                    {hasConflict ? <span style={{ marginLeft: 8, color: 'var(--dt-danger)', fontSize: '0.76rem', fontWeight: 700 }}>⚠ Conflict</span> : null}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Badge tone="neutral">{room?.name || s.roomId}</Badge>
-                    <Button size="sm" variant="secondary" onClick={() => startEdit(s)}>✎ Edit</Button>
-                    <Button size="sm" variant="ghost" onClick={() => handleDelete(s.id)}>✕</Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Card>
     </div>
   );
 }

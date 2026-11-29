@@ -40,7 +40,7 @@ export function AuthGate({
         alignItems: 'center',
         justifyContent: 'center',
         padding: 20,
-        background: 'var(--dt-hero-bg)',
+        background: 'var(--dt-bg)',
       }}
     >
       <div style={{ width: '100%', maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 16 }}>

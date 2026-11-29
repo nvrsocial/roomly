@@ -7,96 +7,119 @@ import type {
 } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card } from '@eventscape/ui';
+import { Badge, Button, Card, PageHead } from '@eventscape/ui';
 
-export function QuestionsInboxView({
-  snapshot,
+/** Inbox for ALL events: questions the AI could not answer, newest-open first, each tagged with its event. */
+export function AllEventsInbox({
+  events,
   onUpdated,
 }: {
-  snapshot: EventSnapshot;
+  events: EventSnapshot[];
   onUpdated: (snap: EventSnapshot) => void;
 }) {
   const { t } = useI18n();
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [alsoAnnounce, setAlsoAnnounce] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string>('');
+  const items = events
+    .flatMap((snap) => snap.questions.map((q) => ({ snap, q })))
+    .sort((a, b) => Number(a.q.status !== 'new') - Number(b.q.status !== 'new'));
 
-  const handleReply = async (questionId: string, addToKnowledge: boolean, dismiss = false) => {
-    const raw = (drafts[questionId] || '').trim();
-    if (!dismiss && !raw) {
+  return (
+    <div className="es-page">
+      <PageHead
+        title={t('inbox')}
+        sub="Questions the AI could not answer, from all events. Answering once teaches the bot for everyone."
+      />
+      {items.length === 0 ? <p className="es-muted">No questions yet. When the AI can't answer, participants can send their question here.</p> : null}
+      <div style={{ display: 'grid', gap: 10 }}>
+        {items.map(({ snap, q }) => (
+          <QuestionCard key={`${snap.event.id}-${q.id}`} snapshot={snap} question={q} onUpdated={onUpdated} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One question: tags, the question, and (while open) the answer form behind an "Answer" button. */
+function QuestionCard({
+  snapshot,
+  question: q,
+  onUpdated,
+}: {
+  snapshot: EventSnapshot;
+  question: EventSnapshot['questions'][number];
+  onUpdated: (snap: EventSnapshot) => void;
+}) {
+  const { t, loc } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [alsoAnnounce, setAlsoAnnounce] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const handleReply = async (dismiss: boolean) => {
+    if (!dismiss && !draft.trim()) {
       setErrorMsg('Please enter an answer before replying.');
       return;
     }
     setErrorMsg('');
-    const next = await eventscapeApi.answerQuestion(snapshot.event.id, questionId, {
-      answer: dismiss ? '' : raw,
-      addToKnowledge: dismiss ? false : addToKnowledge,
+    const next = await eventscapeApi.answerQuestion(snapshot.event.id, q.id, {
+      answer: dismiss ? '' : draft.trim(),
+      addToKnowledge: !dismiss,
       alsoAnnounce: dismiss ? false : alsoAnnounce,
       dismiss,
     });
+    setOpen(false);
     onUpdated(next);
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <Card>
-        <div style={{ fontWeight: 800, fontSize: '1.1rem', marginBottom: 4 }}>{t('inbox')}</div>
-        <div style={{ fontSize: '0.84rem', color: 'var(--dt-text-secondary)' }}>
-          Questions escalated by participants when AI had no grounded answer. Answering once teaches the AI bot for everyone.
+    <Card>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+            <Badge tone={snapshot.event.audience === 'external' ? 'magenta' : 'neutral'}>{snapshot.event.audience === 'external' ? 'External' : 'Internal'}</Badge>
+            <Badge tone="neutral">{loc(snapshot.event.title)}</Badge>
+            {q.askCount > 1 ? <Badge tone="warn">{q.askCount} people asked</Badge> : null}
+          </div>
+          <div style={{ fontWeight: 700, fontSize: '1.02rem' }}>{q.question}</div>
+          <div className="es-muted">{q.language.toUpperCase()}{q.addedToKnowledge ? ' · added to AI knowledge' : ''}</div>
         </div>
-      </Card>
+        {q.status === 'new' ? (
+          <Button size="sm" variant={open ? 'ghost' : 'primary'} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Answer'}</Button>
+        ) : (
+          <Badge tone="live">Answered</Badge>
+        )}
+      </div>
 
-      {snapshot.questions.length === 0 ? (
-        <Card>No unanswered questions yet.</Card>
-      ) : (
-        snapshot.questions.map((q) => (
-          <Card key={q.id} highlight={q.status === 'new'}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <Badge tone={q.status === 'new' ? 'magenta' : 'live'}>{q.status.toUpperCase()}</Badge>
-                {q.askCount > 1 ? <Badge tone="warn">{q.askCount} participants asked</Badge> : null}
-                <Badge tone="neutral">{q.language.toUpperCase()}</Badge>
-              </div>
-              {q.addedToKnowledge ? <Badge tone="live">✓ Added to AI Knowledge</Badge> : null}
+      {q.status === 'answered' && q.answer ? (
+        <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: 'var(--dt-live-soft)', fontSize: '0.88rem' }}>{q.answer}</div>
+      ) : null}
+
+      {open ? (
+        <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
+          <textarea
+            className="es-input"
+            rows={3}
+            autoFocus
+            value={draft}
+            onChange={(e) => {
+              setErrorMsg('');
+              setDraft(e.target.value);
+            }}
+            placeholder="Write the verified answer (e.g. Yes, 4 EV chargers in Garage BCT1, level -1)"
+          />
+          {errorMsg ? <div style={{ color: 'var(--dt-danger)', fontSize: '0.8rem' }}>{errorMsg}</div> : null}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <label className="es-toggle">
+              <input type="checkbox" checked={alsoAnnounce} onChange={(e) => setAlsoAnnounce(e.target.checked)} />
+              {t('turnIntoAnnouncement')}
+            </label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <Button size="sm" variant="ghost" onClick={() => handleReply(true)}>{t('dismiss')}</Button>
+              <Button size="sm" onClick={() => handleReply(false)}>{t('replyAndTeach')}</Button>
             </div>
-            <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: 10 }}>"{q.question}"</div>
-
-            {q.status === 'answered' ? (
-              <div style={{ padding: 10, borderRadius: 8, background: 'var(--dt-live-soft)', fontSize: '0.88rem' }}>
-                <strong>Answered:</strong> {q.answer}
-              </div>
-            ) : (
-              <div style={{ display: 'grid', gap: 8 }}>
-                <input
-                  value={drafts[q.id] ?? ''}
-                  onChange={(e) => {
-                    setErrorMsg('');
-                    setDrafts((prev) => ({ ...prev, [q.id]: e.target.value }));
-                  }}
-                  placeholder="Write verified answer (e.g. Yes, 4 EV chargers in Garage BCT1 level -1)"
-                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--dt-border-strong)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)' }}
-                />
-                {errorMsg ? <div style={{ color: 'var(--dt-danger)', fontSize: '0.78rem' }}>{errorMsg}</div> : null}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <label style={{ fontSize: '0.8rem', display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <input type="checkbox" checked={alsoAnnounce} onChange={(e) => setAlsoAnnounce(e.target.checked)} />
-                    {t('turnIntoAnnouncement')}
-                  </label>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <Button size="sm" onClick={() => handleReply(q.id, true, false)}>
-                      {t('replyAndTeach')}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => handleReply(q.id, false, true)}>
-                      {t('dismiss')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </Card>
-        ))
-      )}
-    </div>
+          </div>
+        </div>
+      ) : null}
+    </Card>
   );
 }
 
@@ -249,9 +272,12 @@ function buildWelcomeTurn(lang: Language, eventTitle: string): CopilotChatTurn {
 export function CopilotPanel({
   snapshot,
   onApplied,
+  onClose,
 }: {
   snapshot: EventSnapshot;
   onApplied: (snap: EventSnapshot) => void;
+  /** Shown as × next to "New" when the panel sits in the chat bubble. */
+  onClose?: () => void;
 }) {
   const { lang, t, loc } = useI18n();
   const [prompt, setPrompt] = useState('');
@@ -454,7 +480,7 @@ export function CopilotPanel({
   const hasPendingTurn = turns.some((item) => item.changeSet?.status === 'pending');
 
   return (
-    <Card highlight style={{ position: 'sticky', top: 74, display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 'calc(100vh - 96px)' }}>
+    <Card highlight style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 'calc(100vh - 110px)' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <div>
           <strong style={{ fontSize: '0.96rem' }}>✦ {t('copilotTitle')}</strong>
@@ -467,6 +493,11 @@ export function CopilotPanel({
           <Button size="sm" variant="ghost" onClick={resetChat}>
             New
           </Button>
+          {onClose ? (
+            <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close copilot">
+              ✕
+            </Button>
+          ) : null}
         </div>
       </div>
 

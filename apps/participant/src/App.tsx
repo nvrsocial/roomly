@@ -17,6 +17,7 @@ import { AgendaView } from './AgendaView';
 import { MaterialsView } from './MaterialsView';
 import { AskAiView } from './AskAiView';
 import { SessionDetailModal } from './SessionDetailModal';
+import { PhoneStage } from './PhoneStage';
 
 type Tab = 'home' | 'agenda' | 'materials' | 'ask' | 'settings';
 
@@ -388,7 +389,7 @@ export function App() {
   const [activeEventId, setActiveEventId] = useState<string>('evt-tech-forward');
   const [entered, setEntered] = useState(false);
   const [lang, setLang] = useState<Language>('en');
-  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [theme, setTheme] = useState<ThemeMode>('light');
   const [largeText, setLargeText] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [liveToast, setLiveToast] = useState<string | null>(null);
@@ -484,7 +485,7 @@ export function App() {
 
   if (!activeSnapshot) {
     return (
-      <div style={{ padding: 40, textAlign: 'center', color: '#fff', background: '#07070c', minHeight: '100vh' }}>
+      <div style={{ padding: 40, textAlign: 'center', color: 'var(--dt-text-secondary)', background: 'var(--dt-bg)', minHeight: '100vh' }}>
         Loading EventScape...
       </div>
     );
@@ -498,6 +499,7 @@ export function App() {
         highContrast={highContrast}
         primaryColor={activeSnapshot.event.theme?.primaryColor}
       />
+      <PhoneStage>
       {!entered ? (
         <AuthGate
           events={events}
@@ -530,6 +532,7 @@ export function App() {
           initialTab={initialTab}
         />
       )}
+      </PhoneStage>
     </I18nProvider>
   );
 }

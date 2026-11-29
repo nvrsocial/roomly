@@ -171,7 +171,7 @@ function createSeedDb() {
           languages: ['sk', 'en', 'de'],
           accessCode: 'TF2027',
           venueId: 'venue-bct',
-          theme: { mode: 'dark', primaryColor: '#e20074', accentGlow: true, logoText: 'TECH FORWARD' },
+          theme: { mode: 'light', primaryColor: '#e20074', accentGlow: false, logoText: 'TECH FORWARD' },
           owners: ['Alexandra Kostelnikova', 'Robert Ondejka'],
         },
         venue: COMPANY_VENUES[0],
@@ -969,7 +969,10 @@ function buildCopilotPlan(snap, prompt) {
   const lower = prompt.toLowerCase();
   const ops = [];
 
-  if (lower.includes('late') || lower.includes('delay') || lower.includes('min') || lower.includes('mešk') || lower.includes('spät')) {
+  // A delay: "late", "delay", "+10 min", Slovak "mešká", German "später".
+  const isDelay = /\blate\b|delay|\d+\s*min|mešk|spät/.test(lower);
+  const isAddSession = /\b(add|new|create)\b.*\bsession\b|\bq&a\b/.test(lower);
+  if (isDelay) {
     const minsMatch = prompt.match(/(\d+)/);
     const deltaMin = minsMatch ? Number(minsMatch[1]) : 10;
     const normalizedPrompt = lower.trim();
@@ -1028,7 +1031,7 @@ function buildCopilotPlan(snap, prompt) {
       summary: `Readiness ${snap.event.readinessPct}%: All rooms have text directions; ${snap.questions.filter((q) => q.status === 'new').length} unanswered participant question(s) in Inbox.`,
       payload: {},
     });
-  } else {
+  } else if (isAddSession) {
     ops.push({
       op: 'add_session',
       summary: 'Add new 45-min interactive Q&A session at 15:15 in BCT1 Aurel',
@@ -1045,7 +1048,7 @@ function buildCopilotPlan(snap, prompt) {
   return {
     id: `cs-${Date.now()}`,
     prompt,
-    explanation: `Prepared ${ops.length} preview change(s) for ${snap.event.title.en}. Review before applying.`,
+    explanation: `Preview for ${snap.event.title.en}: ${ops.length} change${ops.length === 1 ? '' : 's'}.`,
     operations: ops,
     status: 'pending',
   };
@@ -1241,11 +1244,33 @@ function toLocalized(val, fallback = '') {
   return { en: str, sk: str, de: str };
 }
 
+/** Without an LLM: keyword plans. Says what it will do, or asks when it did not understand. */
+const FALLBACK_SUGGESTIONS = [
+  'Lunch is 10 minutes late, tell everyone',
+  'Add Wi-Fi & parking block at the top',
+  'Add a Q&A session',
+  "What's missing before I publish?",
+];
+
 function wrapFallbackCopilot(snap, prompt) {
   const plan = buildCopilotPlan(snap, prompt);
+  if (plan.operations.length === 0) {
+    const greeting = /^(hi|hello|hey|ahoj|hallo|servus)\b/i.test(prompt.trim());
+    return {
+      mode: 'clarify',
+      assistantMessage:
+        (greeting ? 'Hi! ' : `I am not sure what to change for "${prompt.trim()}". `) +
+        'Without the AI model I understand these requests: delay a session, add the Wi-Fi & parking block, add a Q&A session, or check what is missing before publishing. Pick one or write it in your own words.',
+      quickReplies: FALLBACK_SUGGESTIONS,
+    };
+  }
+  if (plan.operations.length === 1 && plan.operations[0].op === 'checklist') {
+    return { mode: 'answer', assistantMessage: plan.operations[0].summary, quickReplies: FALLBACK_SUGGESTIONS.slice(0, 3) };
+  }
+  const steps = plan.operations.map((op) => `• ${op.summary}`).join('\n');
   return {
     mode: 'plan',
-    assistantMessage: plan.explanation,
+    assistantMessage: `Here is what I will do in ${snap.event.title.en}:\n${steps}\nCheck the preview and press Apply, or tell me what to change.`,
     quickReplies: [],
     changeSet: plan,
   };

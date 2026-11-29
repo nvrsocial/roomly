@@ -273,12 +273,12 @@ export function SingleBlockRenderer({
 
     return (
       <div
-        className="dt-network-dots"
+        className="dt-network-dots dt-hero"
         style={{
           background: snapshot.event.theme?.coverImageUrl
             ? `linear-gradient(135deg, rgba(10,10,16,0.82), rgba(74,0,40,0.72)), url(${snapshot.event.theme.coverImageUrl}) center/cover`
             : 'var(--dt-hero-bg)',
-          border: '1px solid var(--dt-magenta-border)',
+          border: '1px solid transparent',
           borderRadius: 'var(--dt-radius-lg)',
           padding: compact ? 16 : 22,
           position: 'relative',

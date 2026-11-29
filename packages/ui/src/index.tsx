@@ -4,6 +4,35 @@ import { LANGUAGES, useI18n } from '@eventscape/i18n';
 
 export { buildIcsContent, downloadIcsFile } from './ics';
 export { QrCodeBox } from './QrCodeBox';
+export { Icon } from './Icon';
+
+/** Page title, one line under it, and an optional action on the right. Same on every Studio page. */
+export function PageHead({ title, sub, right }: { title: React.ReactNode; sub?: React.ReactNode; right?: React.ReactNode }) {
+  return (
+    <div className="dt-page-head">
+      <div>
+        <h1>{title}</h1>
+        {sub ? <p>{sub}</p> : null}
+      </div>
+      {right ? <div className="dt-page-head-right">{right}</div> : null}
+    </div>
+  );
+}
+
+/** A pill switch for a few options, e.g. All / External / Internal. */
+export function Segmented<T extends string>({ value, options, onChange, label }: {
+  value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string;
+}) {
+  return (
+    <div className="dt-segmented" role="group" aria-label={label}>
+      {options.map(([id, text]) => (
+        <button key={id} type="button" className={value === id ? 'active' : ''} aria-pressed={value === id} onClick={() => onChange(id)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function DtThemeSync({
   theme,
@@ -48,7 +77,6 @@ export function DtMark({ size = 28 }: { size?: number }) {
         letterSpacing: '-0.04em',
         lineHeight: 1,
         flexShrink: 0,
-        boxShadow: '0 4px 14px rgba(226, 0, 116, 0.35)',
       }}
       aria-label="Deutsche Telekom"
     >
@@ -88,13 +116,13 @@ export function Button({
       ? {
           background: 'var(--dt-danger-soft)',
           color: 'var(--dt-danger)',
-          border: '1px solid rgba(255, 59, 92, 0.35)',
+          border: '1px solid transparent',
         }
       : variant === 'live'
       ? {
           background: 'var(--dt-live-soft)',
           color: 'var(--dt-live)',
-          border: '1px solid rgba(0, 208, 132, 0.4)',
+          border: '1px solid transparent',
         }
       : {
           background: 'transparent',
@@ -105,6 +133,7 @@ export function Button({
   return (
     <button
       {...props}
+      className={`dt-btn dt-btn-${variant}${props.className ? ` ${props.className}` : ''}`}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -146,9 +175,9 @@ export function Card({
         border: highlight
           ? '1px solid var(--dt-magenta-border)'
           : '1px solid var(--dt-border)',
-        borderRadius: 'var(--dt-radius-md)',
-        padding: 16,
-        boxShadow: highlight ? '0 0 0 1px var(--dt-magenta-soft), var(--dt-shadow)' : 'none',
+        borderRadius: 'var(--dt-radius-lg)',
+        padding: 18,
+        boxShadow: highlight ? '0 0 0 1px var(--dt-magenta-border)' : 'none',
         cursor: onClick ? 'pointer' : 'default',
         transition: 'border-color 150ms ease, transform 150ms ease',
         ...style,
@@ -170,25 +199,25 @@ export function Badge({
     magenta: {
       background: 'var(--dt-magenta-soft)',
       color: 'var(--dt-magenta-light)',
-      border: '1px solid var(--dt-magenta-border)',
+      border: '1px solid transparent',
     },
     live: {
       background: 'var(--dt-live-soft)',
       color: 'var(--dt-live)',
-      border: '1px solid rgba(0, 208, 132, 0.35)',
+      border: '1px solid transparent',
     },
     warn: {
       background: 'var(--dt-warn-soft)',
       color: 'var(--dt-warn)',
-      border: '1px solid rgba(255, 159, 28, 0.35)',
+      border: '1px solid transparent',
     },
     danger: {
       background: 'var(--dt-danger-soft)',
       color: 'var(--dt-danger)',
-      border: '1px solid rgba(255, 59, 92, 0.35)',
+      border: '1px solid transparent',
     },
     neutral: {
-      background: 'rgba(128, 128, 150, 0.14)',
+      background: 'var(--dt-bg-input)',
       color: 'var(--dt-text-secondary)',
       border: '1px solid var(--dt-border)',
     },
@@ -201,9 +230,9 @@ export function Badge({
         gap: 5,
         padding: '3px 9px',
         borderRadius: 999,
-        fontSize: '0.74rem',
-        fontWeight: 700,
-        letterSpacing: '0.02em',
+        fontSize: '0.72rem',
+        fontWeight: 600,
+        maxWidth: '100%',
         ...tones[tone],
       }}
     >

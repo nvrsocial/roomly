@@ -10,3 +10,5 @@ dist/
 
 # Local JSON dev database (contains test events & settings)
 services/.data/
+# Playwright CLI output (may contain credentials)
+.playwright-cli/

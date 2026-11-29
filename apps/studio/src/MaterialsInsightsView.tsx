@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { EventSnapshot, MaterialItem } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card } from '@eventscape/ui';
+import { Badge, Button, Card, PageHead } from '@eventscape/ui';
 
 export function MaterialsInsightsView({
   snapshot,
@@ -72,6 +72,7 @@ export function MaterialsInsightsView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <PageHead title="Insights" sub="Materials for participants and what they told you after the event." />
       <Card highlight>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <div>
