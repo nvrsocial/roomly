@@ -1,0 +1,19 @@
+{
+  "name": "eventscape-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EventScape — Deutsche Telekom Digital Event Experience MVP",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "services/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev-all.mjs",
+    "dev:api": "node services/dev-api/src/server.mjs",
+    "dev:participant": "npm --workspace=apps/participant run dev",
+    "dev:studio": "npm --workspace=apps/studio run dev",
+    "build": "npm --workspace=packages/types run build && npm --workspace=packages/i18n run build && npm --workspace=packages/ui run build && npm --workspace=packages/api-client run build && npm --workspace=packages/blocks run build && npm --workspace=apps/participant run build && npm --workspace=apps/studio run build",
+    "typecheck": "npm --workspace=apps/participant run typecheck && npm --workspace=apps/studio run typecheck"
+  }
+}
