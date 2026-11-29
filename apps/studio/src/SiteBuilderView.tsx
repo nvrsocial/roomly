@@ -1,9 +1,59 @@
-import React, { useEffect, useState } from 'react';
-import type { BlockAudience, EventPhase, EventSnapshot, Language, SiteBlock, ThemeMode } from '@eventscape/types';
+// Site Builder: every tab of the participant app is its own page, edited in a visual editor with AI,
+// inside the same phone the participant sees. Pick a tab (pills or the phone's tab bar); the AI only
+// ever gets that tab's page. A tab starts from the Roomly standard (builder/standardPage.ts): Home is
+// today's Home blocks, the other tabs are just their live app screen. Publish / Reset work per tab;
+// unpublished edits of other tabs are kept while switching.
+import React, { useEffect, useRef, useState } from 'react';
+import type { EventSnapshot, SiteTab } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
-import { I18nProvider, useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card, PageHead } from '@eventscape/ui';
-import { BLOCK_CATALOG, BlockListRenderer } from '@eventscape/blocks';
+import { useI18n } from '@eventscape/i18n';
+import { Button, PageHead } from '@eventscape/ui';
+import { buildStandardPage } from './builder/standardPage';
+import { setSlotSnapshot } from './builder/slotPreview';
+import {
+  createSiteEditor,
+  type PageSection,
+  type SiteEditor,
+  type SitePageData,
+  type SlotLook,
+} from './builder/siteEditor';
+
+const TABS: Array<{ id: SiteTab; icon: string; label: 'navHome' | 'navAgenda' | 'navMaterials' | 'navMeals' | 'navAsk' | 'navSettings' }> = [
+  { id: 'home', icon: '◈', label: 'navHome' },
+  { id: 'agenda', icon: '◷', label: 'navAgenda' },
+  { id: 'materials', icon: '◫', label: 'navMaterials' },
+  { id: 'meals', icon: '▣', label: 'navMeals' },
+  { id: 'ask', icon: '✦', label: 'navAsk' },
+  { id: 'settings', icon: '⚙', label: 'navSettings' },
+];
+type TabState = 'std' | 'pub' | 'dirty';
+const STATE_TEXT: Record<TabState, string> = { std: 'Standard', pub: 'Published', dirty: 'Unpublished changes' };
+
+const ACCENTS = ['#e20074', '#0d8f86', '#1d4ed8', '#191919', '#c2410c'];
+
+const PHASE_WORDS: Record<string, string> = { before: 'before', during: 'during', after: 'after' };
+/** "Shown during, after the event" for sections that are not always visible. */
+function phaseText(phases: string[]): string {
+  return `Shown ${phases.map((p) => PHASE_WORDS[p] ?? p).join(', ')} the event`;
+}
+
+/** The page a tab opens with: unpublished edits, else the published page, else the standard. */
+function pageFor(tab: SiteTab, snap: EventSnapshot, drafts: Map<SiteTab, SitePageData>): SitePageData {
+  const draft = drafts.get(tab);
+  if (draft) return draft;
+  const published = snap.sitePages?.[tab];
+  if (published) return { html: published.html, css: published.css, fonts: published.fonts ?? [] };
+  return buildStandardPage(snap, tab);
+}
+
+function Clock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>;
+}
 
 export function SiteBuilderView({
   snapshot,
@@ -13,426 +63,450 @@ export function SiteBuilderView({
   onUpdated: (snap: EventSnapshot) => void;
 }) {
   const { t, loc } = useI18n();
-  const [blocks, setBlocks] = useState<SiteBlock[]>(snapshot.blocks);
-  const [selectedId, setSelectedId] = useState<string>(snapshot.blocks[0]?.id || '');
-  const [previewLang, setPreviewLang] = useState<Language>('en');
-  const [previewPhase, setPreviewPhase] = useState<EventPhase>(snapshot.event.phase);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const blocksRef = useRef<HTMLDivElement>(null);
+  const stylesRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<SiteEditor | null>(null);
+  // the latest snapshot for actions; the editor itself is created once per event
+  const snapRef = useRef(snapshot);
+  snapRef.current = snapshot;
+
+  const [tab, setTab] = useState<SiteTab>('home');
+  const tabRef = useRef<SiteTab>('home');
+  const drafts = useRef(new Map<SiteTab, SitePageData>()); // unpublished pages of tabs not open now
+  const [dirtyTabs, setDirtyTabs] = useState<Set<SiteTab>>(new Set());
+
+  const [prompt, setPrompt] = useState('');
+  const [shots, setShots] = useState<string[]>([]);
+  const [status, setStatus] = useState<{ text: string; error: boolean }>({ text: '', error: false });
+  const [busy, setBusy] = useState(false);
+  const [overlay, setOverlay] = useState<'off' | 'full' | 'compact'>('off');
+  const [seconds, setSeconds] = useState(0);
+  const [selected, setSelected] = useState<{ name: string; slot: boolean } | null>(null);
+  const [look, setLook] = useState<SlotLook | null>(null);
+  const [sections, setSections] = useState<PageSection[]>([]);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
+
+  const tabLabel = (id: SiteTab) => t(TABS.find((x) => x.id === id)!.label);
+  const tabState = (id: SiteTab): TabState => (dirtyTabs.has(id) ? 'dirty' : snapshot.sitePages?.[id] ? 'pub' : 'std');
+  const markDirty = (id: SiteTab, dirty: boolean) =>
+    setDirtyTabs((prev) => {
+      if (prev.has(id) === dirty) return prev;
+      const next = new Set(prev);
+      if (dirty) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  // the live app screens in the canvas always show the current event data
+  useEffect(() => setSlotSnapshot(snapshot), [snapshot]);
 
   useEffect(() => {
-    setBlocks(snapshot.blocks);
-    setSelectedId((prev) =>
-      snapshot.blocks.some((b) => b.id === prev) ? prev : snapshot.blocks[0]?.id || ''
+    const els = { canvas: canvasRef.current!, blocks: blocksRef.current!, styles: stylesRef.current! };
+    const snap = snapRef.current;
+    setSlotSnapshot(snap);
+    drafts.current = new Map();
+    tabRef.current = 'home';
+    setTab('home');
+    setDirtyTabs(new Set());
+    const editor = createSiteEditor(
+      els,
+      {
+        setStatus: (text, error = false) => setStatus({ text, error }),
+        setBusy: (b, withOverlay = false) => {
+          setBusy(b);
+          setOverlay(b && withOverlay ? 'full' : 'off');
+        },
+        setOverlayCompact: (compact) => setOverlay((o) => (o === 'off' ? o : compact ? 'compact' : 'full')),
+        onShotsChange: setShots,
+        onDirty: (dirty) => markDirty(tabRef.current, dirty),
+        onSelect: (sel) => {
+          setSelected(sel);
+          setLook(sel?.slot ? editorRef.current?.getSlotLook() ?? null : null);
+        },
+        onSectionsChange: setSections,
+      },
+      pageFor('home', snap, drafts.current),
     );
-    setPreviewPhase(snapshot.event.phase);
-  }, [snapshot.event.id, snapshot.blocks, snapshot.event.phase]);
-
-  const selected = blocks.find((b) => b.id === selectedId) || blocks[0];
-
-  const addBlock = (kind: SiteBlock['kind']) => {
-    const meta = BLOCK_CATALOG.find((c) => c.kind === kind)!;
-    const newBlk: SiteBlock = {
-      id: `blk-${Date.now()}`,
-      eventId: snapshot.event.id,
-      kind,
-      position: blocks.length,
-      enabled: true,
-      visibleIn: ['before', 'during', 'after'],
-      audience: 'all',
-      title: meta.defaultTitle,
-      config: {},
-      content: { en: { body: '' }, sk: { body: '' }, de: { body: '' } },
+    editorRef.current = editor;
+    setStatus({ text: snap.sitePages?.home ? 'Published page loaded' : 'Roomly standard page', error: false });
+    return () => {
+      editor.destroy();
+      editorRef.current = null;
+      Object.values(els).forEach((el) => el.replaceChildren()); // StrictMode mounts twice
     };
-    const next = [...blocks, newBlk];
-    setBlocks(next);
-    setSelectedId(newBlk.id);
+  }, [snapshot.event.id]);
+
+  // timer in the AI overlay
+  useEffect(() => {
+    if (overlay === 'off') return;
+    const t0 = Date.now();
+    setSeconds(0);
+    const timer = setInterval(() => setSeconds(Math.round((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [overlay === 'off']);
+
+  const switchTab = (next: SiteTab) => {
+    const editor = editorRef.current;
+    if (!editor || busy || next === tabRef.current) return;
+    const current = tabRef.current;
+    if (dirtyTabs.has(current)) drafts.current.set(current, editor.getPage()); // keep unpublished edits
+    tabRef.current = next;
+    setTab(next);
+    setSelected(null);
+    setLook(null);
+    editor.load(pageFor(next, snapRef.current, drafts.current), drafts.current.has(next));
+    const state = dirtyTabs.has(next) ? 'dirty' : snapRef.current.sitePages?.[next] ? 'pub' : 'std';
+    setStatus({ text: state === 'std' ? `${tabLabel(next)}: Roomly standard page` : `${tabLabel(next)}: ${STATE_TEXT[state].toLowerCase()}`, error: false });
   };
 
-  const moveBlock = (id: string, dir: -1 | 1) => {
-    const sorted = [...blocks].sort((a, b) => a.position - b.position);
-    const idx = sorted.findIndex((b) => b.id === id);
-    const target = idx + dir;
-    if (idx < 0 || target < 0 || target >= sorted.length) return;
-    [sorted[idx], sorted[target]] = [sorted[target], sorted[idx]];
-    setBlocks(sorted.map((b, i) => ({ ...b, position: i })));
+  const publish = async () => {
+    const editor = editorRef.current;
+    if (!editor || busy) return;
+    const current = tabRef.current;
+    setBusy(true);
+    setStatus({ text: `Publishing ${tabLabel(current)}…`, error: false });
+    try {
+      const next = await eventscapeApi.saveSitePage(snapRef.current.event.id, current, editor.getPage());
+      onUpdated(next);
+      drafts.current.delete(current);
+      editor.markPublished();
+      markDirty(current, false);
+      setStatus({ text: `${tabLabel(current)} published · participants see it now`, error: false });
+    } catch (e) {
+      setStatus({ text: `Publish failed: ${(e as Error).message}`, error: true });
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const toggleBlock = (id: string) => {
-    setBlocks((prev) => prev.map((b) => (b.id === id ? { ...b, enabled: !b.enabled } : b)));
+  const resetToStandard = async () => {
+    const editor = editorRef.current;
+    if (!editor || busy) return;
+    const current = tabRef.current;
+    if (!window.confirm(`Go back to the Roomly standard ${tabLabel(current)} tab? Your changes to this tab will be lost. Other tabs are not touched.`)) return;
+    setBusy(true);
+    try {
+      let snap = snapRef.current;
+      if (snap.sitePages?.[current]) {
+        snap = await eventscapeApi.resetSitePage(snap.event.id, current);
+        onUpdated(snap);
+      }
+      drafts.current.delete(current);
+      editor.load(buildStandardPage(snap, current));
+      markDirty(current, false);
+      setStatus({ text: `${tabLabel(current)} is back to the Roomly standard`, error: false });
+    } catch (e) {
+      setStatus({ text: `Reset failed: ${(e as Error).message}`, error: true });
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const removeBlock = (id: string) => {
-    setBlocks((prev) => prev.filter((b) => b.id !== id).map((b, i) => ({ ...b, position: i })));
+  const runAi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const editor = editorRef.current;
+    if (!editor || busy) return;
+    const changed = await editor.runPrompt(prompt);
+    if (changed) setPrompt('');
   };
 
-  const updateSelectedTitle = (val: string) => {
-    if (!selected) return;
-    setBlocks((prev) =>
-      prev.map((b) =>
-        b.id === selected.id ? { ...b, title: { ...b.title, [previewLang]: val } } : b
-      )
-    );
+  /** Stop: the model stops, every step of this run is undone (see stopPrompt in siteEditor.ts). */
+  const stopAi = () => editorRef.current?.stopPrompt();
+
+  // Esc stops a running AI edit
+  useEffect(() => {
+    if (overlay === 'off') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') stopAi();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [overlay]);
+
+  const onPromptPaste =(e: React.ClipboardEvent<HTMLInputElement>) => {
+    const files = Array.from(e.clipboardData.items)
+      .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter((f): f is File => !!f);
+    if (!files.length) return; // plain text pastes into the field as usual
+    e.preventDefault();
+    files.forEach((f) => editorRef.current?.addShot(f));
   };
 
-  const updateSelectedContentField = (key: string, val: unknown) => {
-    if (!selected) return;
-    setBlocks((prev) =>
-      prev.map((b) =>
-        b.id === selected.id
-          ? {
-              ...b,
-              content: {
-                ...b.content,
-                [previewLang]: { ...(b.content?.[previewLang] || {}), [key]: val },
-              },
-            }
-          : b
-      )
-    );
+  const changeLook = (patch: Partial<SlotLook>) => {
+    const next = editorRef.current?.setSlotLook(patch);
+    if (next) setLook(next);
   };
 
-  const autoTranslateSelected = () => {
-    if (!selected) return;
-    const srcTitle = selected.title?.[previewLang] || selected.title?.en || '';
-    const srcContent = selected.content?.[previewLang] || {};
-    setBlocks((prev) =>
-      prev.map((b) =>
-        b.id === selected.id
-          ? {
-              ...b,
-              title: {
-                en: b.title.en || srcTitle,
-                sk: b.title.sk || srcTitle,
-                de: b.title.de || srcTitle,
-              },
-              content: {
-                en: Object.keys(b.content?.en || {}).length ? b.content.en : { ...srcContent },
-                sk: Object.keys(b.content?.sk || {}).length ? b.content.sk : { ...srcContent },
-                de: Object.keys(b.content?.de || {}).length ? b.content.de : { ...srcContent },
-              },
-            }
-          : b
-      )
-    );
-  };
+  // Ctrl+S publishes the open tab
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void publish();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
 
-  const saveLayout = async () => {
-    const updated = await eventscapeApi.updateBlocks(snapshot.event.id, blocks);
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2000);
-    onUpdated(updated);
-  };
-
-  const switchEventTheme = async (mode: ThemeMode) => {
-    const updated = await eventscapeApi.updateEventMeta(snapshot.event.id, {
-      theme: { ...snapshot.event.theme, mode },
-    });
-    onUpdated(updated);
-  };
-
-  const sortedBlocks = [...blocks].sort((a, b) => a.position - b.position);
-  const rawLangContent = selected?.content?.[previewLang];
-  const selectedContent =
-    rawLangContent && Object.keys(rawLangContent).length > 0
-      ? rawLangContent
-      : selected?.content?.en || {};
-  const faqItems = (selectedContent.items as Array<{ q: string; a: string }>) || [];
-  const sponsorItems = (selectedContent.items as Array<{ name: string; tier?: string }>) || [];
+  const label = tabLabel(tab);
+  const state = tabState(tab);
+  const langs = snapshot.event.languages;
 
   return (
-    <div className="dt-builder-grid">
-      <PageHead title="Site builder" sub="The participant site is a list of blocks. The phone shows it live." />
-      <Card>
-        <div style={{ fontWeight: 800, marginBottom: 8 }}>{t('blockLibrary')}</div>
-        <div style={{ display: 'grid', gap: 6, maxHeight: 580, overflowY: 'auto' }} className="dt-scrollbar">
-          {BLOCK_CATALOG.map((item) => (
+    <div className="es-page es-sb">
+      <PageHead
+        title={t('siteBuilder')}
+        sub="Every tab of the participant app is its own page. Pick a tab, select a block, and tell the AI what to change."
+      />
+
+      <div>
+        <div className="es-sb-tabs" role="tablist" aria-label="Tab to edit">
+          {TABS.map((x) => (
             <button
-              key={item.kind}
-              onClick={() => addBlock(item.kind)}
-              style={{
-                textAlign: 'left',
-                padding: '8px 10px',
-                borderRadius: 8,
-                border: '1px solid var(--dt-border)',
-                background: 'var(--dt-bg-input)',
-                color: 'var(--dt-text)',
-                cursor: 'pointer',
-              }}
+              key={x.id}
+              type="button"
+              role="tab"
+              aria-selected={x.id === tab}
+              className={x.id === tab ? 'is-on' : ''}
+              onClick={() => switchTab(x.id)}
+              disabled={busy}
+              title={`${t(x.label)} · ${STATE_TEXT[tabState(x.id)]}`}
             >
-              <div style={{ fontWeight: 700, fontSize: '0.82rem' }}>+ {item.name}</div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--dt-text-muted)' }}>{item.description}</div>
+              <i className={`es-sb-dot is-${tabState(x.id)}`} aria-hidden="true" />
+              {t(x.label)}
             </button>
           ))}
         </div>
-      </Card>
-
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
-          <Badge tone="magenta">{t('previewPhone')}</Badge>
-          {(['sk', 'en', 'de'] as Language[]).map((l) => (
-            <Button key={l} size="sm" variant={previewLang === l ? 'primary' : 'secondary'} onClick={() => setPreviewLang(l)}>
-              {l.toUpperCase()}
-            </Button>
-          ))}
-          {(['before', 'during', 'after'] as EventPhase[]).map((p) => (
-            <Button key={p} size="sm" variant={previewPhase === p ? 'live' : 'ghost'} onClick={() => setPreviewPhase(p)}>
-              {p}
-            </Button>
-          ))}
-        </div>
-
-        <div
-          data-theme={snapshot.event.theme?.mode || 'dark'}
-          style={{
-            width: 375,
-            maxWidth: '100%',
-            height: 620,
-            overflowY: 'auto',
-            borderRadius: 28,
-            border: '4px solid var(--dt-border-strong)',
-            background: 'var(--dt-bg)',
-            color: 'var(--dt-text)',
-            padding: 14,
-            boxShadow: 'var(--dt-shadow)',
-          }}
-          className="dt-scrollbar"
-        >
-          <I18nProvider lang={previewLang} setLang={setPreviewLang}>
-            <BlockListRenderer
-              snapshot={{ ...snapshot, blocks: sortedBlocks }}
-              phaseOverride={previewPhase}
-              compact
-            />
-          </I18nProvider>
+        <div className="es-sb-legend">
+          <span><i className="es-sb-dot is-std" />Standard</span>
+          <span><i className="es-sb-dot is-pub" />Published</span>
+          <span><i className="es-sb-dot is-dirty" />Unpublished changes</span>
         </div>
       </div>
 
-      <Card>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <div style={{ fontWeight: 800 }}>{t('blockSettings')}</div>
-          <Button size="sm" variant={savedNotice ? 'live' : 'primary'} onClick={saveLayout}>
-            {savedNotice ? '✓ Saved' : t('saveBlocks')}
-          </Button>
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid var(--dt-border)' }}>
-          <span style={{ fontSize: '0.78rem', color: 'var(--dt-text-secondary)' }}>Participant Theme:</span>
-          <div style={{ display: 'flex', gap: 4 }}>
-            <Button size="sm" variant={snapshot.event.theme?.mode === 'dark' ? 'primary' : 'secondary'} onClick={() => switchEventTheme('dark')}>Dark</Button>
-            <Button size="sm" variant={snapshot.event.theme?.mode === 'light' ? 'primary' : 'secondary'} onClick={() => switchEventTheme('light')}>Light</Button>
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gap: 5, marginBottom: 12, maxHeight: 200, overflowY: 'auto' }} className="dt-scrollbar">
-          {sortedBlocks.map((b, i) => (
-            <div
-              key={b.id}
-              onClick={() => setSelectedId(b.id)}
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '6px 8px',
-                borderRadius: 8,
-                border: selected?.id === b.id ? '1px solid var(--dt-magenta)' : '1px solid var(--dt-border)',
-                background: 'var(--dt-bg-input)',
-                cursor: 'pointer',
-                opacity: b.enabled ? 1 : 0.45,
-              }}
-            >
-              <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                {i + 1}. {loc(b.title)}
-              </span>
-              <div style={{ display: 'flex', gap: 3 }}>
-                <button onClick={(e) => { e.stopPropagation(); moveBlock(b.id, -1); }} style={{ cursor: 'pointer', background: 'transparent', border: 'none', color: 'var(--dt-text)' }}>↑</button>
-                <button onClick={(e) => { e.stopPropagation(); moveBlock(b.id, 1); }} style={{ cursor: 'pointer', background: 'transparent', border: 'none', color: 'var(--dt-text)' }}>↓</button>
-                <button onClick={(e) => { e.stopPropagation(); toggleBlock(b.id); }} style={{ cursor: 'pointer', background: 'transparent', border: 'none', color: 'var(--dt-magenta-light)' }}>
-                  {b.enabled ? '●' : '○'}
-                </button>
-                <button onClick={(e) => { e.stopPropagation(); removeBlock(b.id); }} style={{ cursor: 'pointer', background: 'transparent', border: 'none', color: 'var(--dt-danger)' }}>✕</button>
-              </div>
-            </div>
+      <form className="es-sb-bar" onSubmit={runAi}>
+        <label className="es-sb-prompt">
+          <span className="es-sb-spark" aria-hidden="true">✦</span>
+          <span className="es-sb-scope" title={`The AI only changes the ${label} tab`}>{label} only</span>
+          {shots.map((thumb, i) => (
+            <span key={thumb} className="es-sb-shot" title={`Screenshot ${i + 1}: visual reference for the AI`}>
+              <img src={thumb} alt={`Attached screenshot ${i + 1}`} />
+              <button type="button" aria-label={`Remove screenshot ${i + 1}`} onClick={() => editorRef.current?.removeShot(i)}>×</button>
+            </span>
           ))}
+          <input
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            onPaste={onPromptPaste}
+            disabled={busy}
+            placeholder={selected ? `What should change in “${selected.name}”?` : `Select a block in ${label}, or describe a change to the whole ${label} tab…`}
+            aria-label={`Tell the AI what to change in the ${label} tab`}
+          />
+          {overlay !== 'off' ? (
+            <Button type="button" size="sm" variant="secondary" onClick={stopAi} title="Stop the AI and undo this run (Esc)">Stop</Button>
+          ) : (
+            <Button type="submit" size="sm" disabled={busy}>{selected ? 'Edit block' : `Edit ${label}`}</Button>
+          )}
+        </label>
+        <div className="es-sb-actions">
+          <Button type="button" size="sm" variant="secondary" onClick={() => editorRef.current?.undo()} disabled={busy} title="Undo (Ctrl+Z)">↶</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={() => editorRef.current?.redo()} disabled={busy} title="Redo (Ctrl+Shift+Z)">↷</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={resetToStandard} disabled={busy}>Reset {label} to standard</Button>
+          <Button type="button" size="sm" onClick={publish} disabled={busy || state !== 'dirty'} title="Publish (Ctrl+S)">Publish {label}</Button>
         </div>
+      </form>
+      <div className={`es-sb-status ${status.error ? 'is-error' : ''}`} role="status" title={status.text}>
+        <span className={`es-sb-state is-${state}`}>● {STATE_TEXT[state]}</span>
+        <span className="es-sb-status-text">{status.text || `The AI only changes the ${label} tab. Other tabs are not touched.`}</span>
+      </div>
 
-        {selected ? (
-          <div style={{ borderTop: '1px solid var(--dt-border)', paddingTop: 10, display: 'grid', gap: 8 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--dt-magenta-light)' }}>
-                Editing ({previewLang.toUpperCase()}): {selected.kind}
-              </span>
-              <Button size="sm" variant="ghost" onClick={autoTranslateSelected} title="Copy current language to empty SK/EN/DE fields">
-                ✦ Fill SK/EN/DE
-              </Button>
-            </div>
+      <div className="es-sb-grid">
+        <aside className="es-sb-side">
+          <section className="es-sb-panel">
+            <h3>{label} · page layers</h3>
+            {sections.length === 0 ? <p className="es-sb-hint">The page is empty. Drag a block into the phone.</p> : null}
+            <ol className="es-sb-layers" aria-label={`Sections of the ${label} tab, top to bottom`}>
+              {sections.map((s, i) => (
+                <li
+                  key={s.id}
+                  draggable={!busy}
+                  onDragStart={(e) => {
+                    setDragId(s.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', s.name);
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragId) return;
+                    e.preventDefault();
+                    setDropAt(i);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragId) editorRef.current?.moveSection(dragId, i);
+                    setDragId(null);
+                    setDropAt(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragId(null);
+                    setDropAt(null);
+                  }}
+                  className={[
+                    s.selected ? 'is-selected' : '',
+                    s.id === dragId ? 'is-dragging' : '',
+                    dropAt === i && dragId && s.id !== dragId ? 'is-drop' : '',
+                  ].join(' ')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => editorRef.current?.selectSection(s.id)}
+                    onKeyDown={(e) => {
+                      // Alt+↑ / Alt+↓ moves the section without a mouse
+                      if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+                      e.preventDefault();
+                      editorRef.current?.moveSection(s.id, i + (e.key === 'ArrowUp' ? -1 : 1));
+                    }}
+                    title="Click to select · drag to move (or Alt+↑ / Alt+↓)"
+                  >
+                    <span className="es-sb-grip" aria-hidden="true">⠿</span>
+                    <span className="es-sb-layer-name" title={s.name}>
+                      {s.name}
+                      {s.phases.length ? <small>{phaseText(s.phases)}</small> : null}
+                    </span>
+                    {s.live ? <span className="es-sb-live">LIVE</span> : null}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <section className="es-sb-panel">
+            <h3>Add block</h3>
+            <p className="es-sb-hint">Drag a block into the phone. Green ones are live app parts. Paste an image (Ctrl+V) to insert it.</p>
+            <div ref={blocksRef} className="es-sb-gjs" />
+          </section>
+        </aside>
 
-            <input
-              value={selected.title?.[previewLang] || ''}
-              onChange={(e) => updateSelectedTitle(e.target.value)}
-              placeholder="Block Title"
-              style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.82rem' }}
-            />
-
-            {selected.kind === 'hero' ? (
-              <>
-                <input value={String(selectedContent.badge || '')} onChange={(e) => updateSelectedContentField('badge', e.target.value)} placeholder="Hero Top Badge" style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }} />
-                <input value={String(selectedContent.highlight || '')} onChange={(e) => updateSelectedContentField('highlight', e.target.value)} placeholder="Hero Highlight Pill" style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }} />
-              </>
-            ) : null}
-
-            {selected.kind === 'practical_info' ? (
-              <>
-                <input value={String(selectedContent.wifi || '')} onChange={(e) => updateSelectedContentField('wifi', e.target.value)} placeholder="Wi-Fi details" style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }} />
-                <input value={String(selectedContent.parking || '')} onChange={(e) => updateSelectedContentField('parking', e.target.value)} placeholder="Parking details" style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }} />
-                <input value={String(selectedContent.checkIn || '')} onChange={(e) => updateSelectedContentField('checkIn', e.target.value)} placeholder="Check-in info" style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }} />
-              </>
-            ) : null}
-
-            {selected.kind === 'food' ? (
-              <>
-                <textarea rows={2} value={String(selectedContent.lunch || '')} onChange={(e) => updateSelectedContentField('lunch', e.target.value)} placeholder="Lunch menu & time..." style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }} />
-                <input value={String(selectedContent.coffee || '')} onChange={(e) => updateSelectedContentField('coffee', e.target.value)} placeholder="Coffee & snacks info" style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }} />
-              </>
-            ) : null}
-
-            {selected.kind === 'travel_international' ? (
-              <>
-                <textarea rows={2} value={String(selectedContent.airport || '')} onChange={(e) => updateSelectedContentField('airport', e.target.value)} placeholder="Airport & tram / shuttle..." style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }} />
-                <input value={String(selectedContent.hotel || '')} onChange={(e) => updateSelectedContentField('hotel', e.target.value)} placeholder="Partner hotel info" style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }} />
-              </>
-            ) : null}
-
-            {selected.kind === 'faq' ? (
-              <div style={{ display: 'grid', gap: 6 }}>
-                {faqItems.map((item, idx) => (
-                  <div key={idx} style={{ padding: 6, borderRadius: 6, background: 'var(--dt-bg-input)', display: 'grid', gap: 4 }}>
-                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                      <input
-                        value={item.q}
-                        onChange={(e) => {
-                          const next = [...faqItems];
-                          next[idx] = { ...next[idx], q: e.target.value };
-                          updateSelectedContentField('items', next);
-                        }}
-                        placeholder="Question"
-                        style={{ flex: 1, padding: 4, borderRadius: 4, border: '1px solid var(--dt-border)', background: 'transparent', color: 'var(--dt-text)', fontSize: '0.78rem' }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => updateSelectedContentField('items', faqItems.filter((_, i) => i !== idx))}
-                        style={{ background: 'transparent', border: 'none', color: 'var(--dt-danger)', cursor: 'pointer' }}
-                        title="Delete FAQ item"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                    <input
-                      value={item.a}
-                      onChange={(e) => {
-                        const next = [...faqItems];
-                        next[idx] = { ...next[idx], a: e.target.value };
-                        updateSelectedContentField('items', next);
-                      }}
-                      placeholder="Answer"
-                      style={{ padding: 4, borderRadius: 4, border: '1px solid var(--dt-border)', background: 'transparent', color: 'var(--dt-text)', fontSize: '0.78rem' }}
-                    />
-                  </div>
-                ))}
-                <Button size="sm" variant="secondary" onClick={() => updateSelectedContentField('items', [...faqItems, { q: 'New question?', a: 'Verified answer.' }])}>
-                  + Add FAQ Item
-                </Button>
+        <div className="es-sb-stage">
+          <div className="es-sb-phone" aria-label={`Participant ${label} tab on a phone`}>
+            <div className="es-sb-phone-status"><Clock /><span className="es-sb-notch" /><span>5G</span></div>
+            <div className="es-sb-screen">
+              {/* The participant app's own header and tab bar: not part of the page */}
+              <div className="es-sb-apphead" aria-hidden="true">
+                <span className="es-sb-applogo">T</span>
+                <div className="es-sb-apptitle">
+                  <b>{loc(snapshot.event.title)}</b>
+                  <small>● SSE Live</small>
+                </div>
+                {snapshot.venue.wifiSsid ? (
+                  <span className="es-sb-appbtn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                      <path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0" />
+                      <circle cx="12" cy="19" r="1" fill="currentColor" />
+                    </svg>
+                  </span>
+                ) : null}
+                {langs.length > 1 ? <span className="es-sb-appbtn">EN ▾</span> : null}
               </div>
-            ) : null}
-
-            {selected.kind === 'sponsors' ? (
-              <div style={{ display: 'grid', gap: 6 }}>
-                {sponsorItems.map((item, idx) => (
-                  <div key={idx} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                    <input
-                      value={item.name}
-                      onChange={(e) => {
-                        const next = [...sponsorItems];
-                        next[idx] = { ...next[idx], name: e.target.value };
-                        updateSelectedContentField('items', next);
-                      }}
-                      placeholder="Sponsor name"
-                      style={{ flex: 1, padding: 5, borderRadius: 4, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.78rem' }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => updateSelectedContentField('items', sponsorItems.filter((_, i) => i !== idx))}
-                      style={{ background: 'transparent', border: 'none', color: 'var(--dt-danger)', cursor: 'pointer' }}
-                      title="Delete Sponsor"
-                    >
-                      ✕
+              <div ref={canvasRef} className="es-sb-canvas" />
+              <nav className="es-sb-tabbar" aria-label="Tab to edit">
+                {TABS.map((x) => (
+                  <button
+                    key={x.id}
+                    type="button"
+                    className={x.id === tab ? 'is-on' : ''}
+                    onClick={() => switchTab(x.id)}
+                    disabled={busy}
+                    aria-current={x.id === tab ? 'page' : undefined}
+                  >
+                    <i aria-hidden="true">{x.icon}</i>
+                    {t(x.label)}
+                    {tabState(x.id) !== 'std' ? <span className={`es-sb-dot is-${tabState(x.id)}`} aria-hidden="true" /> : null}
+                  </button>
+                ))}
+              </nav>
+              {overlay !== 'off' ? (
+                <div className={`es-sb-overlay ${overlay === 'compact' ? 'is-compact' : ''}`}>
+                  <div className="es-sb-overlay-card">
+                    <span className="es-sb-spinner" />
+                    <span className="es-sb-overlay-text">{status.text || 'Working…'}</span>
+                    <span className="es-sb-overlay-timer">{seconds}s</span>
+                    <button type="button" className="es-sb-overlay-stop" onClick={stopAi} title="Stop the AI and undo this run (Esc)">
+                      <i aria-hidden="true" />Stop
                     </button>
                   </div>
-                ))}
-                <Button size="sm" variant="secondary" onClick={() => updateSelectedContentField('items', [...sponsorItems, { name: 'Partner Company', tier: 'Sponsor' }])}>
-                  + Add Sponsor
-                </Button>
-              </div>
-            ) : null}
-
-            {selected.kind === 'custom' || selected.kind === 'contacts' ? (
-              <textarea
-                rows={2}
-                value={String(selectedContent.body || selectedContent.desk || '')}
-                onChange={(e) =>
-                  updateSelectedContentField(selected.kind === 'contacts' ? 'desk' : 'body', e.target.value)
-                }
-                placeholder="Content text..."
-                style={{ width: '100%', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.8rem' }}
-              />
-            ) : null}
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem' }}>
-              <span style={{ color: 'var(--dt-text-secondary)' }}>Audience:</span>
-              <select
-                value={selected.audience}
-                onChange={(e) =>
-                  setBlocks((prev) =>
-                    prev.map((b) =>
-                      b.id === selected.id ? { ...b, audience: e.target.value as BlockAudience } : b
-                    )
-                  )
-                }
-                style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--dt-border)', background: 'var(--dt-bg-input)', color: 'var(--dt-text)', fontSize: '0.76rem' }}
-              >
-                <option value="all">Everyone</option>
-                <option value="attendees_only">Attendees only</option>
-              </select>
-            </div>
-
-            <div style={{ fontSize: '0.75rem', color: 'var(--dt-text-secondary)' }}>Visible in phases:</div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              {(['before', 'during', 'after'] as EventPhase[]).map((p) => (
-                <label key={p} style={{ fontSize: '0.76rem', display: 'flex', gap: 4, alignItems: 'center' }}>
-                  <input
-                    type="checkbox"
-                    checked={selected.visibleIn.includes(p)}
-                    onChange={(e) =>
-                      setBlocks((prev) =>
-                        prev.map((b) =>
-                          b.id === selected.id
-                            ? {
-                                ...b,
-                                visibleIn: e.target.checked
-                                  ? [...b.visibleIn, p]
-                                  : b.visibleIn.filter((x) => x !== p),
-                              }
-                            : b
-                        )
-                      )
-                    }
-                  />
-                  {p}
-                </label>
-              ))}
+                </div>
+              ) : null}
             </div>
           </div>
-        ) : null}
-      </Card>
+          <p className="es-sb-note">Tap a tab at the bottom of the phone to edit it. Green LIVE parts are the real app: they keep working, you change how they look.</p>
+        </div>
+
+        <aside className="es-sb-side es-sb-right">
+          <section className="es-sb-panel">
+            <h3>{selected ? `Selected · ${selected.name}` : 'Style'}</h3>
+            {!selected ? <p className="es-sb-hint">Click something in the phone to change its look, or ask the AI.</p> : null}
+            {selected?.slot && look ? (
+              <div className="es-sb-look">
+                <p className="es-sb-hint">The app fills this part. You and the AI change how it looks:</p>
+                <div className="es-sb-field">
+                  <span>Accent</span>
+                  <div className="es-sb-swatches">
+                    {ACCENTS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        className={look.accent.toLowerCase() === c ? 'is-on' : ''}
+                        style={{ background: c }}
+                        onClick={() => changeLook({ accent: c })}
+                        aria-label={`Accent ${c}`}
+                      />
+                    ))}
+                    <input type="color" value={/^#[0-9a-f]{6}$/i.test(look.accent) ? look.accent : '#e20074'} onChange={(e) => changeLook({ accent: e.target.value })} aria-label="Custom accent color" />
+                  </div>
+                </div>
+                <div className="es-sb-field">
+                  <span>Cards</span>
+                  <div className="es-sb-opts">
+                    {(['shadow', 'flat'] as const).map((v) => (
+                      <button key={v} type="button" className={look.cards === v ? 'is-on' : ''} onClick={() => changeLook({ cards: v })}>
+                        {v === 'shadow' ? 'Shadow' : 'Flat'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="es-sb-field">
+                  <span>Corners</span>
+                  <div className="es-sb-opts">
+                    {(['small', 'medium', 'round'] as const).map((v) => (
+                      <button key={v} type="button" className={look.corners === v ? 'is-on' : ''} onClick={() => changeLook({ corners: v })}>
+                        {v[0].toUpperCase() + v.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="es-sb-callout">It keeps working whatever the look: live delays, stars, scans and answers.</p>
+              </div>
+            ) : null}
+            <div ref={stylesRef} className="es-sb-gjs" hidden={!selected} />
+          </section>
+          <section className="es-sb-panel">
+            <h3>All tabs</h3>
+            <ul className="es-sb-alltabs">
+              {TABS.map((x) => (
+                <li key={x.id}>
+                  <button type="button" onClick={() => switchTab(x.id)} disabled={busy} className={x.id === tab ? 'is-on' : ''}>
+                    <span>{t(x.label)}</span>
+                    <span><i className={`es-sb-dot is-${tabState(x.id)}`} aria-hidden="true" />{STATE_TEXT[tabState(x.id)]}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </aside>
+      </div>
     </div>
   );
 }

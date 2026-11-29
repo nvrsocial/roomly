@@ -8,6 +8,7 @@ import type {
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
 import { Badge, Button, Card, PageHead } from '@eventscape/ui';
+import { PhoneAccessCard } from './PhoneAccessCard';
 
 /** Inbox for the SELECTED event: questions the AI could not answer, open ones first. */
 export function EventInbox({
@@ -169,6 +170,8 @@ export function TechnicianView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <PhoneAccessCard />
+
       <Card highlight>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <div>

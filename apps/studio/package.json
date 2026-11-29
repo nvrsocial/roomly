@@ -9,18 +9,23 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@eventscape/types": "*",
-    "@eventscape/i18n": "*",
-    "@eventscape/ui": "*",
     "@eventscape/api-client": "*",
     "@eventscape/blocks": "*",
+    "@eventscape/i18n": "*",
+    "@eventscape/types": "*",
+    "@eventscape/ui": "*",
+    "grapesjs": "^0.23.9",
+    "grapesjs-blocks-basic": "^1.0.2",
+    "grapesjs-parser-postcss": "^1.0.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "playwright-core": "^1.65.1",
     "typescript": "^5.7.2",
     "vite": "^6.0.5"
   }

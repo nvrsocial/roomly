@@ -19,6 +19,8 @@ import { AskAiView } from './AskAiView';
 import { SessionDetailModal } from './SessionDetailModal';
 import { PhoneStage } from './PhoneStage';
 import { MealsView } from './MealsView';
+import { CustomPage } from './CustomPage';
+import { SettingsView } from './SettingsView';
 import { AccountChooser } from './AccountChooser';
 import { findMe, loadUser, saveUser, type ParticipantUser } from './session';
 
@@ -125,6 +127,48 @@ function ParticipantShell({
     });
   };
 
+  const submitFeedback = async (rating: 1 | 2 | 3 | 4 | 5, comment: string) => {
+    await eventscapeApi.submitFeedback(activeSnapshot.event.id, rating, comment).catch(() => {});
+    refreshEvents();
+  };
+
+  // The live screen of every tab. Shown as is, or inside the tab's Site Builder page (data-roomly-slot).
+  const slots: Record<Exclude<Tab, 'home'>, React.ReactNode> = {
+    agenda: (
+      <AgendaView
+        snapshot={activeSnapshot}
+        starredIds={starredIds}
+        initialRoomId={initialRoomId}
+        onToggleStar={toggleStar}
+        onSelectSession={setSelectedSession}
+      />
+    ),
+    materials: <MaterialsView snapshot={activeSnapshot} />,
+    meals: <MealsView snapshot={activeSnapshot} user={user} me={me} onSignIn={onSignIn} />,
+    ask: <AskAiView snapshot={activeSnapshot} />,
+    settings: (
+      <SettingsView
+        events={events}
+        activeSnapshot={activeSnapshot}
+        user={user}
+        lang={lang}
+        setLang={setLang}
+        theme={theme}
+        setTheme={setTheme}
+        largeText={largeText}
+        setLargeText={setLargeText}
+        highContrast={highContrast}
+        setHighContrast={setHighContrast}
+        onOpenEvent={(id) => {
+          setActiveEventId(id);
+          setTab('home');
+        }}
+        onSignOut={onSignOut}
+      />
+    ),
+  };
+  const customPage = activeSnapshot.sitePages?.[tab];
+
   const navItems: Array<{ id: Tab; label: string; icon: string }> = [
     { id: 'home', label: t('navHome'), icon: '◈' },
     { id: 'agenda', label: t('navAgenda'), icon: '◷' },
@@ -139,7 +183,7 @@ function ParticipantShell({
       style={
         tab === 'ask'
           ? // Ask AI is one white surface from the header line to the tab bar line (no card in a card).
-            { minHeight: '100vh', paddingBottom: 78, display: 'flex', flexDirection: 'column', background: 'var(--dt-bg-elevated)' }
+            { minHeight: '100vh', paddingBottom: 59, display: 'flex', flexDirection: 'column', background: 'var(--dt-bg-elevated)' } // 59 = tab bar height, so the chat input sits right on it
           : { minHeight: '100vh', paddingBottom: 78 }
       }
     >
@@ -232,7 +276,18 @@ function ParticipantShell({
           </div>
         ) : null}
 
-        {tab === 'home' ? (
+        {customPage?.html ? (
+          // this tab's page made in Studio → Site Builder; the live screens sit inside it
+          <CustomPage
+            snapshot={activeSnapshot}
+            page={customPage}
+            slots={slots}
+            onOpenTab={setTab}
+            onSubmitFeedback={submitFeedback}
+            // Ask AI: the page stretches to the tab bar like the normal chat, so its input stays at the bottom
+            style={tab === 'ask' ? { margin: '-14px -16px 0', flex: 1, display: 'flex', flexDirection: 'column' } : undefined}
+          />
+        ) : tab === 'home' ? (
           <BlockListRenderer
             snapshot={activeSnapshot}
             callbacks={{
@@ -240,103 +295,12 @@ function ParticipantShell({
               onOpenTab: (nextTab) => setTab(nextTab),
               onToggleStar: toggleStar,
               starredIds,
-              onSubmitFeedback: async (rating, comment) => {
-                await eventscapeApi.submitFeedback(activeSnapshot.event.id, rating, comment).catch(() => {});
-                refreshEvents();
-              },
+              onSubmitFeedback: submitFeedback,
             }}
           />
-        ) : null}
-
-        {tab === 'agenda' ? (
-          <AgendaView
-            snapshot={activeSnapshot}
-            starredIds={starredIds}
-            initialRoomId={initialRoomId}
-            onToggleStar={toggleStar}
-            onSelectSession={setSelectedSession}
-          />
-        ) : null}
-
-        {tab === 'materials' ? <MaterialsView snapshot={activeSnapshot} /> : null}
-
-        {tab === 'meals' ? <MealsView snapshot={activeSnapshot} user={user} me={me} onSignIn={onSignIn} /> : null}
-
-        {tab === 'ask' ? <AskAiView snapshot={activeSnapshot} /> : null}
-
-        {tab === 'settings' ? (
-          <div style={{ display: 'grid', gap: 12 }}>
-            <Card>
-              <div style={{ fontWeight: 800, marginBottom: 12 }}>{t('navSettings')}</div>
-              <div style={{ display: 'grid', gap: 12 }}>
-                {user ? (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                    <span>{t('signedInAs')}</span>
-                    <span style={{ textAlign: 'right', minWidth: 0 }}>
-                      <span style={{ display: 'block', fontWeight: 700 }}>{user.name}</span>
-                      <span style={{ display: 'block', fontSize: '0.76rem', color: 'var(--dt-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.email}</span>
-                    </span>
-                  </div>
-                ) : null}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>{t('language')}</span>
-                  <LanguageSwitcher lang={lang} onChange={setLang} available={activeSnapshot.event.languages} />
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>{t('themeMode')}</span>
-                  <ThemeSwitcher theme={theme} onChange={setTheme} />
-                </div>
-                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                  <span>{t('largerText')}</span>
-                  <input type="checkbox" checked={largeText} onChange={(e) => setLargeText(e.target.checked)} />
-                </label>
-                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                  <span>{t('highContrast')}</span>
-                  <input type="checkbox" checked={highContrast} onChange={(e) => setHighContrast(e.target.checked)} />
-                </label>
-              </div>
-            </Card>
-            <Card>
-              <div style={{ fontWeight: 700, marginBottom: 8 }}>{t('myEvents')}</div>
-              <div style={{ display: 'grid', gap: 8 }}>
-                {events.map((s) => (
-                  <button
-                    key={s.event.id}
-                    onClick={() => {
-                      setActiveEventId(s.event.id);
-                      setTab('home');
-                    }}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: 10,
-                      borderRadius: 8,
-                      border:
-                        s.event.id === activeSnapshot.event.id
-                          ? '1px solid var(--dt-magenta)'
-                          : '1px solid var(--dt-border)',
-                      background: 'var(--dt-bg-input)',
-                      color: 'var(--dt-text)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <span style={{ fontWeight: 700 }}>{loc(s.event.title)}</span>
-                    <Badge tone={s.event.phase === 'during' ? 'live' : 'neutral'}>{s.event.date}</Badge>
-                  </button>
-                ))}
-              </div>
-              <div style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <span style={{ fontSize: '0.78rem', color: 'var(--dt-text-muted)' }}>
-                  📱 {t('pwaTip')}
-                </span>
-                <Button variant="secondary" onClick={onSignOut}>
-                  {t('signOut')}
-                </Button>
-              </div>
-            </Card>
-          </div>
-        ) : null}
+        ) : (
+          slots[tab]
+        )}
       </main>
 
       <nav

@@ -108,41 +108,12 @@ export function AskAiView({ snapshot }: { snapshot: EventSnapshot }) {
     ]);
   };
 
-  const firstRoomName = snapshot.venue.rooms[0]?.name || 'main room';
-  const quickChips = [
-    t('chipNow'),
-    t('chipLunch'),
-    t('chipWifi'),
-    `${t('chipWhereRoomPrefix')} ${firstRoomName}?`,
-    t('chipParking'),
-  ];
-
   return (
-    // No inner card: chips, messages and the input sit straight on the page's white surface.
+    // No inner card: messages and the input sit straight on the page's white surface.
     // The page (App.tsx) stretches this view to the tab bar; the input sticks to the bottom.
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {quickChips.map((chip) => (
-          <button
-            key={chip}
-            onClick={() => sendPrompt(chip)}
-            style={{
-              padding: '6px 10px',
-              borderRadius: 999,
-              border: '1px solid var(--dt-magenta-border)',
-              background: 'var(--dt-magenta-soft)',
-              color: 'var(--dt-magenta-light)',
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            {chip}
-          </button>
-        ))}
-      </div>
-
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {/* flex-end: like a messenger, messages start at the bottom, right above the input */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 10 }}>
           {messages.map((m) => (
             <div
               key={m.id}
@@ -206,38 +177,46 @@ export function AskAiView({ snapshot }: { snapshot: EventSnapshot }) {
           <div ref={endRef} style={{ scrollMarginBottom: 140 }} />
         </div>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            sendPrompt(input);
-          }}
+        <div
           style={{
-            display: 'flex',
-            gap: 8,
             position: 'sticky',
             bottom: 59, // height of the fixed tab bar in App.tsx, so the input stays just above it
-            padding: '10px 0 12px',
+            padding: '10px 0 8px',
             background: 'var(--dt-bg-elevated)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
           }}
         >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={t('askPlaceholder')}
-            style={{
-              flex: 1,
-              padding: '10px 12px',
-              borderRadius: 8,
-              border: '1px solid var(--dt-border-strong)',
-              background: 'var(--dt-bg-input)',
-              color: 'var(--dt-text)',
-              fontFamily: 'inherit',
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              sendPrompt(input);
             }}
-          />
-          <Button type="submit" disabled={loading}>
-            {t('sendBtn')}
-          </Button>
-        </form>
+            style={{
+              display: 'flex',
+              gap: 8,
+            }}
+          >
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={t('askPlaceholder')}
+              style={{
+                flex: 1,
+                padding: '10px 12px',
+                borderRadius: 8,
+                border: '1px solid var(--dt-border-strong)',
+                background: 'var(--dt-bg-input)',
+                color: 'var(--dt-text)',
+                fontFamily: 'inherit',
+              }}
+            />
+            <Button type="submit" disabled={loading}>
+              {t('sendBtn')}
+            </Button>
+          </form>
+        </div>
     </div>
   );
 }

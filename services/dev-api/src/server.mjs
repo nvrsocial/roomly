@@ -711,6 +711,9 @@ function createSeedDb() {
 // the Agenda tab; "Travel & International" was not wanted. Never stored, never added, and
 // dropped from older saved data. Keep in sync with REMOVED_BLOCK_KINDS in packages/blocks.
 const REMOVED_BLOCK_KINDS = new Set(['now_next', 'agenda', 'travel_international']);
+
+// Participant app tabs that can get a Site Builder page. Keep in sync with SITE_TABS in packages/types.
+const SITE_TABS = ['home', 'agenda', 'materials', 'meals', 'ask', 'settings'];
 const withoutRemovedBlocks = (blocks) => (Array.isArray(blocks) ? blocks.filter((b) => !REMOVED_BLOCK_KINDS.has(b?.kind)) : blocks);
 
 // Meals handed out with the participant's meal pass QR. Events saved before this feature get these.
@@ -784,6 +787,12 @@ function loadDb() {
           changed = true;
         }
         if (ensureMeals(snap)) changed = true;
+        // first Site Builder version kept one Home page in snap.sitePage
+        if ('sitePage' in snap) {
+          if (snap.sitePage) snap.sitePages = { ...(snap.sitePages || {}), home: snap.sitePage };
+          delete snap.sitePage;
+          changed = true;
+        }
       }
       if (changed) persistDb(saved);
       return saved;
@@ -1981,6 +1990,32 @@ const server = http.createServer(async (req, res) => {
         emitSse(snap.event.id, 'blocks_updated');
         return sendJson(res, 200, snap);
       }
+    }
+
+    // A participant tab page made in Studio → Site Builder (one per tab).
+    // PUT publishes it, DELETE goes back to the standard app screen for that tab.
+    const sitePageMatch = pathname.match(/^\/api\/events\/([^/]+)\/site-pages\/([^/]+)$/);
+    if (sitePageMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
+      const snap = db.events.find((e) => e.event.id === sitePageMatch[1]);
+      if (!snap) return sendJson(res, 404, { error: 'Event not found' });
+      const tab = sitePageMatch[2];
+      if (!SITE_TABS.includes(tab)) return sendJson(res, 400, { error: `Unknown tab "${tab}"` });
+      snap.sitePages = { ...(snap.sitePages || {}) };
+      if (req.method === 'PUT') {
+        const body = await readBody(req);
+        if (typeof body.html !== 'string' || !body.html.trim()) return sendJson(res, 400, { error: 'html is required' });
+        snap.sitePages[tab] = {
+          html: body.html,
+          css: typeof body.css === 'string' ? body.css : '',
+          fonts: Array.isArray(body.fonts) ? body.fonts.filter((f) => typeof f === 'string') : [],
+          updatedAt: new Date().toISOString(),
+        };
+      } else {
+        delete snap.sitePages[tab];
+      }
+      persistDb(db);
+      emitSse(snap.event.id, 'blocks_updated');
+      return sendJson(res, 200, snap);
     }
 
     const delayMatch = pathname.match(/^\/api\/events\/([^/]+)\/live\/delay$/);

@@ -26,6 +26,8 @@ export default defineConfig({
   plugins: [react(), reportDevUrl()],
   server: {
     port: 5173,
+    // Listen on the Wi-Fi too, so a phone on the same network can open the site (Studio → Technician).
+    host: true,
     proxy: {
       '/api': {
         target: process.env.API_TARGET || 'http://localhost:8080',

@@ -373,6 +373,27 @@ export interface EventSnapshot {
   meals?: MealSlot[];
   mealRedemptions?: MealRedemption[];
   topAiQueries?: Array<{ query: string; count: number }>;
+  /**
+   * Participant app tabs as edited in Studio → Site Builder (HTML + CSS from the visual editor), one page
+   * per tab. A tab without a page shows the standard app screen.
+   */
+  sitePages?: Partial<Record<SiteTab, SitePage>>;
+}
+
+/** The participant app's tabs; each can get its own Site Builder page. */
+export type SiteTab = 'home' | 'agenda' | 'materials' | 'meals' | 'ask' | 'settings';
+export const SITE_TABS: SiteTab[] = ['home', 'agenda', 'materials', 'meals', 'ask', 'settings'];
+
+/**
+ * A tab page made in Site Builder. Elements with data-roomly-* attributes are filled live by the app;
+ * data-roomly-slot="agenda" (etc.) is replaced by that live app screen.
+ */
+export interface SitePage {
+  html: string;
+  css: string;
+  /** Google Fonts stylesheet URLs the page uses */
+  fonts?: string[];
+  updatedAt: string;
 }
 
 export interface LiveStreamPayload {

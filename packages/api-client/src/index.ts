@@ -18,6 +18,7 @@ import type {
   MealSlot,
   Session,
   SiteBlock,
+  SiteTab,
   TechnicianSettings,
   UnansweredQuestion,
 } from '@eventscape/types';
@@ -654,6 +655,19 @@ export const eventscapeApi = {
       method: 'PATCH',
       body: JSON.stringify(settings),
     });
+  },
+
+  /** Publishes a tab page made in Site Builder; participants see it at once (SSE blocks_updated). */
+  async saveSitePage(eventId: string, tab: SiteTab, page: { html: string; css: string; fonts?: string[] }): Promise<EventSnapshot> {
+    return apiFetch<EventSnapshot>(`/api/events/${eventId}/site-pages/${tab}`, {
+      method: 'PUT',
+      body: JSON.stringify(page),
+    });
+  },
+
+  /** Removes a tab's Site Builder page: that tab goes back to the standard app screen. */
+  async resetSitePage(eventId: string, tab: SiteTab): Promise<EventSnapshot> {
+    return apiFetch<EventSnapshot>(`/api/events/${eventId}/site-pages/${tab}`, { method: 'DELETE' });
   },
 
   async setPhase(eventId: string, phase: EventPhase): Promise<EventSnapshot> {
