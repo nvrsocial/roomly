@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Roomly Web Builder</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <header class="wb-bar">
+      <div class="wb-brand">
+        <span class="wb-brand-mark" aria-hidden="true">R</span>
+        <span class="wb-brand-name">Roomly <span class="wb-brand-sub">Builder</span></span>
+      </div>
+
+      <form id="wb-ai" class="wb-ai">
+        <label class="wb-prompt">
+          <svg class="wb-prompt-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3l1.8 4.6L18.5 9.4l-4.7 1.8L12 16l-1.8-4.8L5.5 9.4l4.7-1.8L12 3zM19 15l.9 2.1 2.1.9-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+          </svg>
+          <span id="wb-shots" class="wb-shots" hidden></span>
+          <input id="wb-prompt" autocomplete="off" placeholder="Describe a site to build, or select a block and say what to change…" />
+          <button type="submit" id="wb-ai-btn" class="wb-btn wb-btn-ghost-in" title="Edit the selected block (or the whole page) with minimal changes">Edit</button>
+          <button type="button" id="wb-build-btn" class="wb-btn wb-btn-primary" title="Research the topic and build a new site from scratch">Build site</button>
+        </label>
+      </form>
+
+      <div class="wb-actions">
+        <span id="wb-status" class="wb-status"></span>
+        <button id="wb-export" class="wb-btn wb-btn-ghost" title="Download the page as a single index.html">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>
+          <span>Export HTML</span>
+        </button>
+        <button id="wb-save" class="wb-btn wb-btn-light">Save</button>
+      </div>
+    </header>
+
+    <div class="wb-stage">
+      <div id="gjs"></div>
+      <div id="wb-overlay" class="wb-overlay" hidden>
+        <div class="wb-overlay-card">
+          <div class="wb-spinner"></div>
+          <div id="wb-overlay-text">Working…</div>
+          <div id="wb-overlay-timer" class="wb-overlay-timer">0s</div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
