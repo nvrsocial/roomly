@@ -46,3 +46,24 @@
   .pp-stage { grid-template-columns: auto; }
   .pp-intro { display: none; }
 }
+
+/* ---------- App header: one row ---------- */
+.pp-header {
+  max-width: 980px; margin: 0 auto; padding: 10px 16px;
+  display: flex; align-items: center; gap: 10px;
+}
+.pp-header-title { font-weight: 800; font-size: 0.96rem; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-header-status { margin-top: 2px; font-size: 0.72rem; font-weight: 700; }
+/* Small square-ish controls on the right: Wi-Fi icon and the language dropdown */
+.pp-header-btn {
+  position: relative; flex: none; height: 30px; min-width: 30px; padding: 0 8px; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border: 1px solid var(--dt-border-strong); border-radius: 8px; background: var(--dt-bg-elevated);
+  color: var(--dt-text-secondary); font: inherit; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+.pp-header-btn:hover { color: var(--dt-text); border-color: var(--dt-text-muted); }
+.pp-header-btn.is-on { background: var(--dt-magenta); border-color: var(--dt-magenta); color: #fff; }
+.pp-header-btn:focus-within { outline: 2px solid var(--dt-magenta); outline-offset: 2px; }
+/* The native select covers the whole pill (invisible), so tapping it opens the phone's own picker */
+.pp-lang select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }

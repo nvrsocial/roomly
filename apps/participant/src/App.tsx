@@ -21,6 +21,18 @@ import { PhoneStage } from './PhoneStage';
 
 type Tab = 'home' | 'agenda' | 'materials' | 'ask' | 'settings';
 
+/** Outline Wi-Fi glyph for the header button (an emoji would change size per platform). */
+function WifiIcon() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 8.8a15 15 0 0 1 20 0" />
+      <path d="M5 12.5a10 10 0 0 1 14 0" />
+      <path d="M8.5 16a5 5 0 0 1 7 0" />
+      <path d="M12 19.5h.01" />
+    </svg>
+  );
+}
+
 function ParticipantShell({
   events,
   activeSnapshot,
@@ -114,7 +126,14 @@ function ParticipantShell({
   ];
 
   return (
-    <div style={{ minHeight: '100vh', paddingBottom: 78 }}>
+    <div
+      style={
+        tab === 'ask'
+          ? // Ask AI is one white surface from the header line to the tab bar line (no card in a card).
+            { minHeight: '100vh', paddingBottom: 78, display: 'flex', flexDirection: 'column', background: 'var(--dt-bg-elevated)' }
+          : { minHeight: '100vh', paddingBottom: 78 }
+      }
+    >
       <header
         style={{
           position: 'sticky',
@@ -125,72 +144,43 @@ function ParticipantShell({
           backdropFilter: 'blur(10px)',
         }}
       >
-        <div
-          style={{
-            maxWidth: 980,
-            margin: '0 auto',
-            padding: '10px 16px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            flexWrap: 'wrap',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <DtMark size={28} />
-            <div>
-              <div style={{ fontWeight: 800, fontSize: '0.96rem', lineHeight: 1.1 }}>
-                {loc(activeSnapshot.event.title)}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                <span
-                  style={{
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    color: sseConnected ? 'var(--dt-live)' : 'var(--dt-text-muted)',
-                  }}
-                >
-                  ● {sseConnected ? 'SSE Live' : 'Local Mode'}
-                </span>
-                {events.length > 1 ? (
-                  <select
-                    aria-label={t('switchEvent')}
-                    value={activeSnapshot.event.id}
-                    onChange={(e) => setActiveEventId(e.target.value)}
-                    style={{
-                      fontSize: '0.74rem',
-                      padding: '2px 6px',
-                      borderRadius: 6,
-                      border: '1px solid var(--dt-border)',
-                      background: 'var(--dt-bg-input)',
-                      color: 'var(--dt-text-secondary)',
-                    }}
-                  >
-                    {events.map((s) => (
-                      <option key={s.event.id} value={s.event.id}>
-                        {loc(s.event.title)}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
-              </div>
+        {/* One row (user's pick "variant 1"): logo · event name + connection state · Wi-Fi icon ·
+            language dropdown. No event dropdown and no theme button: the theme is in Settings. */}
+        <div className="pp-header">
+          <DtMark size={28} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="pp-header-title">{loc(activeSnapshot.event.title)}</div>
+            <div className="pp-header-status" style={{ color: sseConnected ? 'var(--dt-live)' : 'var(--dt-text-muted)' }}>
+              ● {sseConnected ? 'SSE Live' : 'Local Mode'}
             </div>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {activeSnapshot.venue.wifiSsid ? (
-              <Button size="sm" variant={showWifi ? 'primary' : 'secondary'} onClick={() => setShowWifi(!showWifi)}>
-                📶 Wi-Fi
-              </Button>
-            ) : null}
-            <LanguageSwitcher
-              lang={lang}
-              onChange={setLang}
-              available={activeSnapshot.event.languages}
-            />
-            <ThemeSwitcher theme={theme} onChange={setTheme} />
-          </div>
+          {activeSnapshot.venue.wifiSsid ? (
+            <button
+              type="button"
+              className={`pp-header-btn ${showWifi ? 'is-on' : ''}`}
+              onClick={() => setShowWifi(!showWifi)}
+              aria-pressed={showWifi}
+              aria-label="Wi-Fi"
+              title="Wi-Fi"
+            >
+              <WifiIcon />
+            </button>
+          ) : null}
+          {activeSnapshot.event.languages.length > 1 ? (
+            <label className="pp-header-btn pp-lang" title="Language">
+              <select value={lang} onChange={(e) => setLang(e.target.value as Language)} aria-label="Language">
+                {activeSnapshot.event.languages.map((code) => (
+                  <option key={code} value={code}>
+                    {code.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+              <span aria-hidden="true">{lang.toUpperCase()}</span>
+              <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10">
+                <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </label>
+          ) : null}
         </div>
         {showWifi && activeSnapshot.venue.wifiSsid ? (
           <div style={{ maxWidth: 980, margin: '0 auto', padding: '0 16px 10px' }}>
@@ -204,7 +194,13 @@ function ParticipantShell({
         ) : null}
       </header>
 
-      <main style={{ maxWidth: 980, margin: '0 auto', padding: '18px 16px' }}>
+      <main
+        style={
+          tab === 'ask'
+            ? { flex: 1, display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 980, margin: '0 auto', padding: '14px 16px 0', boxSizing: 'border-box' }
+            : { maxWidth: 980, margin: '0 auto', padding: '18px 16px' }
+        }
+      >
         {liveToast ? (
           <div
             style={{
@@ -486,7 +482,7 @@ export function App() {
   if (!activeSnapshot) {
     return (
       <div style={{ padding: 40, textAlign: 'center', color: 'var(--dt-text-secondary)', background: 'var(--dt-bg)', minHeight: '100vh' }}>
-        Loading EventScape...
+        Loading Roomly...
       </div>
     );
   }

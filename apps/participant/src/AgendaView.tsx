@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { EventSnapshot, Session } from '@eventscape/types';
 import { useI18n } from '@eventscape/i18n';
+import { AgendaTabBlocks } from '@eventscape/blocks';
 import {
   Badge,
   Button,
@@ -261,6 +262,9 @@ export function AgendaView({
           })}
         </div>
       )}
+
+      {/* Food & Coffee and other blocks that belong next to the schedule (edited in the Site Builder). */}
+      <AgendaTabBlocks snapshot={snapshot} />
     </div>
   );
 }

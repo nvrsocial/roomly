@@ -17,7 +17,7 @@ export function buildIcsContent(
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Deutsche Telekom//EventScape//EN',
+    'PRODID:-//Deutsche Telekom//Roomly//EN',
     'CALSCALE:GREGORIAN',
   ];
 

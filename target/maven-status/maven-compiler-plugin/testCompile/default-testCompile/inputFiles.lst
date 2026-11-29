@@ -1,0 +1,16 @@
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\announcement\service\AnnouncementServiceTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\event\service\EventServiceTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\integration\AccessControlIntegrationTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\integration\AnnouncementWebSocketIntegrationTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\integration\CorsIntegrationTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\integration\ImportIntegrationTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\integration\MealScanIntegrationTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\integration\SitePageIntegrationTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\meal\service\MealVoucherServiceTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\participant\component\parser\CsvParticipantParserTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\participant\component\parser\JsonParticipantParserTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\participant\service\ParticipantImportServiceTest.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\RoomlyTests.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\support\IntegrationTestBase.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\support\TestEntities.java
+C:\Users\maksy\Roomly\Roomly\src\test\java\com\roomly\app\TestcontainersConfiguration.java

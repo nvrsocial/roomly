@@ -347,22 +347,50 @@ export function ThemeSwitcher({
   onChange: (t: ThemeMode) => void;
 }) {
   const { t } = useI18n();
+  // Both labels sit in the same grid cell and only the current one is visible, so the button
+  // is always as wide as the longer label. Fixed height + line-height 1 on the icon stop the
+  // ☀ glyph (drawn from a fallback font) from making the button taller. Together this keeps
+  // the button, and everything next to or below it, in place when the theme changes.
+  const labels: Array<{ mode: ThemeMode; icon: string; text: string }> = [
+    { mode: 'light', icon: '◐', text: t('darkTheme') }, // shown in light mode: switch to dark
+    { mode: 'dark', icon: '☀', text: t('lightTheme') }, // shown in dark mode: switch to light
+  ];
   return (
     <button
       onClick={() => onChange(theme === 'dark' ? 'light' : 'dark')}
       style={{
-        padding: '5px 10px',
+        display: 'inline-grid',
+        alignItems: 'center',
+        justifyItems: 'center',
+        height: 28,
+        boxSizing: 'border-box',
+        padding: '0 10px',
         borderRadius: 8,
         border: '1px solid var(--dt-border)',
         background: 'var(--dt-bg-input)',
         color: 'var(--dt-text-secondary)',
+        fontFamily: 'inherit',
         fontSize: '0.78rem',
         fontWeight: 600,
+        lineHeight: 1,
+        whiteSpace: 'nowrap',
         cursor: 'pointer',
       }}
       title="Toggle Deutsche Telekom Dark / Light Theme"
     >
-      {theme === 'dark' ? `☀ ${t('lightTheme')}` : `◐ ${t('darkTheme')}`}
+      {labels.map((l) => {
+        const current = (theme === 'dark') === (l.mode === 'dark');
+        return (
+          <span
+            key={l.mode}
+            aria-hidden={!current}
+            style={{ gridArea: '1 / 1', display: 'inline-flex', alignItems: 'center', gap: 5, visibility: current ? 'visible' : 'hidden' }}
+          >
+            <span style={{ display: 'inline-block', width: '1em', height: '1em', lineHeight: 1, textAlign: 'center', overflow: 'visible' }}>{l.icon}</span>
+            {l.text}
+          </span>
+        );
+      })}
     </button>
   );
 }

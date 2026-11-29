@@ -382,18 +382,6 @@ function createSeedDb() {
             content: { en: {}, sk: {}, de: {} },
           },
           {
-            id: 'blk-now-next',
-            eventId: 'evt-tech-forward',
-            kind: 'now_next',
-            position: 2,
-            enabled: true,
-            visibleIn: ['during'],
-            audience: 'all',
-            title: { en: 'Now & Next', sk: 'Teraz a nasleduje', de: 'Jetzt & Danach' },
-            config: { maxNext: 3, showRooms: true },
-            content: { en: {}, sk: {}, de: {} },
-          },
-          {
             id: 'blk-rooms',
             eventId: 'evt-tech-forward',
             kind: 'rooms_directions',
@@ -459,31 +447,6 @@ function createSeedDb() {
             },
           },
           {
-            id: 'blk-travel',
-            eventId: 'evt-tech-forward',
-            kind: 'travel_international',
-            position: 6,
-            enabled: true,
-            visibleIn: ['before', 'during'],
-            audience: 'all',
-            title: { en: 'Travel & International Guests', sk: 'Cestovanie a zahraniční hostia', de: 'Anreise & Internationale Gäste' },
-            config: {},
-            content: {
-              en: {
-                airport: 'Košice Airport (KSC) is 12 min by taxi (~€14). Tram 6 & 9 stop directly at BCT.',
-                hotel: 'Partner hotel: DoubleTree by Hilton Košice (8 min by taxi).',
-              },
-              sk: {
-                airport: 'Letisko Košice (KSC) je 12 min taxíkom (~14 €). Električka 6 a 9 stojí priamo pri BCT.',
-                hotel: 'Partnerský hotel: DoubleTree by Hilton Košice (8 min taxíkom).',
-              },
-              de: {
-                airport: 'Flughafen Košice (KSC) 12 Min. per Taxi (~14 €). Straßenbahn 6 & 9 halten direkt am BCT.',
-                hotel: 'Partnerhotel: DoubleTree by Hilton Košice (8 Min. per Taxi).',
-              },
-            },
-          },
-          {
             id: 'blk-speakers',
             eventId: 'evt-tech-forward',
             kind: 'speakers',
@@ -508,19 +471,19 @@ function createSeedDb() {
             content: {
               en: {
                 items: [
-                  { q: 'Do I need to install a mobile app?', a: 'No! EventScape runs directly in your browser.' },
+                  { q: 'Do I need to install a mobile app?', a: 'No! Roomly runs directly in your browser.' },
                   { q: 'When are speaker slides available?', a: 'Slides unlock automatically after each session finishes.' },
                 ],
               },
               sk: {
                 items: [
-                  { q: 'Musím si inštalovať mobilnú aplikáciu?', a: 'Nie! EventScape funguje priamo v prehliadači.' },
+                  { q: 'Musím si inštalovať mobilnú aplikáciu?', a: 'Nie! Roomly funguje priamo v prehliadači.' },
                   { q: 'Kedy budú dostupné prezentácie?', a: 'Prezentácie sa odomknú automaticky po skončení sekcie.' },
                 ],
               },
               de: {
                 items: [
-                  { q: 'Muss ich eine App installieren?', a: 'Nein! EventScape läuft direkt im Browser.' },
+                  { q: 'Muss ich eine App installieren?', a: 'Nein! Roomly läuft direkt im Browser.' },
                   { q: 'Wann sind die Folien verfügbar?', a: 'Folien werden nach Session-Ende freigeschaltet.' },
                 ],
               },
@@ -707,18 +670,6 @@ function createSeedDb() {
             },
           },
           {
-            id: 'blk-k2-now',
-            eventId: 'evt-internal-k2',
-            kind: 'now_next',
-            position: 1,
-            enabled: true,
-            visibleIn: ['before', 'during'],
-            audience: 'all',
-            title: { en: 'Now & Next', sk: 'Teraz a nasleduje', de: 'Jetzt & Danach' },
-            config: {},
-            content: { en: {}, sk: {}, de: {} },
-          },
-          {
             id: 'blk-k2-rooms',
             eventId: 'evt-internal-k2',
             kind: 'rooms_directions',
@@ -751,10 +702,26 @@ function createSeedDb() {
   };
 }
 
+// Blocks removed from the product: "Happening now / Up next" and "Agenda preview" only repeated
+// the Agenda tab; "Travel & International" was not wanted. Never stored, never added, and
+// dropped from older saved data. Keep in sync with REMOVED_BLOCK_KINDS in packages/blocks.
+const REMOVED_BLOCK_KINDS = new Set(['now_next', 'agenda', 'travel_international']);
+const withoutRemovedBlocks = (blocks) => (Array.isArray(blocks) ? blocks.filter((b) => !REMOVED_BLOCK_KINDS.has(b?.kind)) : blocks);
+
 function loadDb() {
   try {
     if (fs.existsSync(DB_FILE)) {
-      return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+      const saved = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+      let changed = false;
+      for (const snap of saved.events || []) {
+        const kept = withoutRemovedBlocks(snap.blocks);
+        if (kept && kept.length !== snap.blocks.length) {
+          snap.blocks = kept;
+          changed = true;
+        }
+      }
+      if (changed) persistDb(saved);
+      return saved;
     }
   } catch {
     // ignore corrupt file
@@ -1056,11 +1023,12 @@ function buildCopilotPlan(snap, prompt) {
 
 let cachedDiscoveredModel = '';
 
+// LLM_* names are documented in .env.example; AI_* names are accepted too (the local .env uses them).
 function getLlmConfig() {
   return {
-    apiKey: (process.env.LLM_API_KEY || '').trim(),
-    baseUrl: (process.env.LLM_BASE_URL || '').trim().replace(/\/+$/, ''),
-    model: (process.env.LLM_MODEL || '').trim(),
+    apiKey: (process.env.LLM_API_KEY || process.env.AI_API_KEY || '').trim(),
+    baseUrl: (process.env.LLM_BASE_URL || process.env.AI_BASE_URL || '').trim().replace(/\/+$/, ''),
+    model: (process.env.LLM_MODEL || process.env.AI_MODEL || '').trim(),
   };
 }
 
@@ -1192,7 +1160,7 @@ async function answerGroundedChatWithLlm(snap, question, lang) {
   };
 
   const systemPrompt =
-    `You are the EventScape event assistant. Reply ONLY with a single JSON object: {"answered": boolean, "answer": string, "source": string}. ` +
+    `You are the Roomly event assistant. Reply ONLY with a single JSON object: {"answered": boolean, "answer": string, "source": string}. ` +
     `Use strictly and exclusively the facts inside EVENT_DATA. Never invent schedules, room directions, Wi-Fi codes, parking rules, or policies. ` +
     `Respond in language "${lang}" (sk=Slovak, en=English, de=German). If EVENT_DATA does not contain the answer, set "answered": false and "answer": "".`;
 
@@ -1341,7 +1309,7 @@ async function buildCopilotPlanWithLlm(snap, prompt, lang = 'en', history = []) 
   ]);
 
   const systemPrompt =
-    `You are EventScape Studio Architect — an interactive event website builder & operations copilot for Deutsche Telekom.\n` +
+    `You are Roomly Studio Architect — an interactive event website builder & operations copilot for Deutsche Telekom.\n` +
     `You can BOTH create brand-new event sites from scratch AND edit the currently active event site, blocks, agenda, rooms, speakers, materials, or announcements.\n` +
     `Respond in the same language as the organizer's latest message (or UI language "${lang}") with STRICT JSON only:\n` +
     `{\n` +
@@ -1360,7 +1328,7 @@ async function buildCopilotPlanWithLlm(snap, prompt, lang = 'en', history = []) 
     `ALLOWED OPERATIONS:\n` +
     `- "create_event_draft": {title, subtitle?, audience: "external"|"internal", type: "conference"|"hackathon"|"workshop"|"internal_townhall"|"training", expectedAttendees?, date?, startTime?, endTime?, venueName?, city?, address?, roomNames?: string[], languages?: ("sk"|"en"|"de")[], includeStarterAgenda?: boolean}\n` +
     `- "update_event": {title?: {en,sk,de}, subtitle?: {en,sk,de}, date?, startTime?, endTime?, audience?, languages?, phase?: "before"|"during"|"after", venueName?, city?, address?, wifiSsid?, wifiNote?: {en,sk,de}, parkingNote?: {en,sk,de}}\n` +
-    `- "add_block" or "update_block": {kind: "hero"|"announcements"|"now_next"|"agenda"|"rooms_directions"|"practical_info"|"food"|"travel_international"|"speakers"|"faq"|"contacts"|"sponsors"|"teams_judging"|"materials"|"custom", title?: {en,sk,de}, enabled?: boolean, position?: number, content?: {en?: object, sk?: object, de?: object}} (NOTE: for speakers, ALWAYS emit "upsert_speaker" too instead of only a block!)\n` +
+    `- "add_block" or "update_block": {kind: "hero"|"announcements"|"rooms_directions"|"practical_info"|"food"|"speakers"|"faq"|"contacts"|"sponsors"|"teams_judging"|"materials"|"custom", title?: {en,sk,de}, enabled?: boolean, position?: number, content?: {en?: object, sk?: object, de?: object}} (NOTE: for speakers, ALWAYS emit "upsert_speaker" too instead of only a block!)\n` +
     `- "toggle_block": {kind: string, enabled: boolean, position?: number}\n` +
     `- "upsert_speaker": {name: string, role?: string, company?: string, bio?: {en,sk,de}|string, sessionTitle?: string, sessionId?: string} (CRITICAL: ALWAYS use this whenever adding/updating speakers so they appear in BOTH the Agenda Speakers registry AND the Website Speakers block & sessions!)\n` +
     `- "delete_speaker": {speakerId?, name?}\n` +
@@ -1469,18 +1437,6 @@ function buildTemplateBlocksForApi({ eventId, audience, type, expectedAttendees,
       content: { en: {}, sk: {}, de: {} },
     },
     {
-      id: `blk-now-${uid()}`,
-      eventId,
-      kind: 'now_next',
-      position: 2,
-      enabled: true,
-      visibleIn: ['before', 'during'],
-      audience: 'all',
-      title: { en: 'Now & Next', sk: 'Teraz a nasleduje', de: 'Jetzt & Danach' },
-      config: { maxNext: 3, showRooms: true },
-      content: { en: {}, sk: {}, de: {} },
-    },
-    {
       id: `blk-rooms-${uid()}`,
       eventId,
       kind: 'rooms_directions',
@@ -1539,31 +1495,6 @@ function buildTemplateBlocksForApi({ eventId, audience, type, expectedAttendees,
 
   if (audience === 'external') {
     blocks.push(
-      {
-        id: `blk-travel-${uid()}`,
-        eventId,
-        kind: 'travel_international',
-        position: blocks.length,
-        enabled: true,
-        visibleIn: ['before', 'during'],
-        audience: 'all',
-        title: { en: 'Travel & Hotels', sk: 'Cestovanie a hotely', de: 'Anreise & Hotels' },
-        config: {},
-        content: {
-          en: {
-            airport: `Venue address: ${venue.address}, ${venue.city}.`,
-            hotel: 'Add partner hotel or shuttle information in Site Builder.',
-          },
-          sk: {
-            airport: `Adresa podujatia: ${venue.address}, ${venue.city}.`,
-            hotel: 'Doplňte odporúčaný hotel alebo dopravu v Editore stránky.',
-          },
-          de: {
-            airport: `Veranstaltungsort: ${venue.address}, ${venue.city}.`,
-            hotel: 'Partnerhotel oder Shuttle-Hinweise im Site-Builder ergänzen.',
-          },
-        },
-      },
       {
         id: `blk-faq-${uid()}`,
         eventId,
@@ -1976,7 +1907,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET') return sendJson(res, 200, snap.blocks);
       if (req.method === 'PUT') {
         const body = await readBody(req);
-        snap.blocks = body.blocks || snap.blocks;
+        snap.blocks = withoutRemovedBlocks(body.blocks || snap.blocks);
         persistDb(db);
         emitSse(snap.event.id, 'blocks_updated');
         return sendJson(res, 200, snap);
@@ -2384,6 +2315,7 @@ const server = http.createServer(async (req, res) => {
             createdAt: new Date().toISOString(),
           });
         } else if (op.op === 'add_block' || op.op === 'update_block' || op.op === 'toggle_block') {
+          if (REMOVED_BLOCK_KINDS.has(p.kind)) continue;
           let blk = targetSnap.blocks.find((b) => b.kind === p.kind);
           if (!blk && p.kind && op.op !== 'toggle_block') {
             blk = {
@@ -2765,12 +2697,12 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   const { apiKey, baseUrl, model } = getLlmConfig();
-  console.log(`[EventScape dev-api] listening on http://localhost:${PORT}`);
+  console.log(`[Roomly dev-api] listening on http://localhost:${PORT}`);
   if (apiKey && baseUrl) {
-    console.log(`[EventScape dev-api] External LLM enabled (${baseUrl}${model ? `, model: ${model}` : ''})`);
+    console.log(`[Roomly dev-api] External LLM enabled (${baseUrl}${model ? `, model: ${model}` : ''})`);
   } else if (apiKey && !baseUrl) {
-    console.log('[EventScape dev-api] LLM_API_KEY found, set LLM_BASE_URL in .env to enable Perun LLM (grounded fallback active)');
+    console.log('[Roomly dev-api] LLM_API_KEY found, set LLM_BASE_URL in .env to enable Perun LLM (grounded fallback active)');
   } else {
-    console.log('[EventScape dev-api] Grounded fallback AI active (add LLM_API_KEY & LLM_BASE_URL in .env to connect Perun LLM)');
+    console.log('[Roomly dev-api] Grounded fallback AI active (add LLM_API_KEY & LLM_BASE_URL in .env to connect Perun LLM)');
   }
 });

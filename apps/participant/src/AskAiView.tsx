@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ChatMessage, EventSnapshot } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
-import { Badge, Button, Card } from '@eventscape/ui';
+import { Badge, Button } from '@eventscape/ui';
 
 export function AskAiView({ snapshot }: { snapshot: EventSnapshot }) {
   const { lang, t } = useI18n();
@@ -17,6 +17,12 @@ export function AskAiView({ snapshot }: { snapshot: EventSnapshot }) {
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  // The whole page scrolls now (no inner chat box), so bring the newest message into view.
+  const endRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    // Instant on purpose: 'smooth' did not move the phone frame's inner scroller in testing.
+    if (messages.length > 1 || loading) endRef.current?.scrollIntoView({ block: 'end' });
+  }, [messages.length, loading]);
 
   // Reset chat thread cleanly only when switching events (do NOT reset when SSE/t updates)
   useEffect(() => {
@@ -112,7 +118,9 @@ export function AskAiView({ snapshot }: { snapshot: EventSnapshot }) {
   ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    // No inner card: chips, messages and the input sit straight on the page's white surface.
+    // The page (App.tsx) stretches this view to the tab bar; the input sticks to the bottom.
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {quickChips.map((chip) => (
           <button
@@ -134,8 +142,7 @@ export function AskAiView({ snapshot }: { snapshot: EventSnapshot }) {
         ))}
       </div>
 
-      <Card style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 360 }}>
-        <div className="dt-scrollbar" style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 440, overflowY: 'auto' }}>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
           {messages.map((m) => (
             <div
               key={m.id}
@@ -195,6 +202,8 @@ export function AskAiView({ snapshot }: { snapshot: EventSnapshot }) {
           {loading ? (
             <div style={{ fontSize: '0.82rem', color: 'var(--dt-text-muted)' }}>{t('checkingData')}</div>
           ) : null}
+          {/* scroll target; the margin keeps the last message above the sticky input + tab bar */}
+          <div ref={endRef} style={{ scrollMarginBottom: 140 }} />
         </div>
 
         <form
@@ -202,7 +211,14 @@ export function AskAiView({ snapshot }: { snapshot: EventSnapshot }) {
             e.preventDefault();
             sendPrompt(input);
           }}
-          style={{ display: 'flex', gap: 8 }}
+          style={{
+            display: 'flex',
+            gap: 8,
+            position: 'sticky',
+            bottom: 59, // height of the fixed tab bar in App.tsx, so the input stays just above it
+            padding: '10px 0 12px',
+            background: 'var(--dt-bg-elevated)',
+          }}
         >
           <input
             value={input}
@@ -222,7 +238,6 @@ export function AskAiView({ snapshot }: { snapshot: EventSnapshot }) {
             {t('sendBtn')}
           </Button>
         </form>
-      </Card>
     </div>
   );
 }

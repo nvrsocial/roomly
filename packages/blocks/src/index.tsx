@@ -25,6 +25,23 @@ export interface BlockCatalogItem {
   defaultTitle: { en: string; sk: string; de: string };
 }
 
+/**
+ * Block kinds removed from the product: "Happening now / Up next" and "Agenda preview" only
+ * repeated the Agenda tab; "Travel & International" was not wanted. They are no longer offered
+ * or rendered; the dev-api also drops them from saved events. The kinds stay in the BlockKind
+ * type so old data still parses.
+ */
+export const REMOVED_BLOCK_KINDS: ReadonlySet<BlockKind> = new Set<BlockKind>(['now_next', 'agenda', 'travel_international']);
+
+/**
+ * Blocks that belong to the participant's Agenda tab instead of Home (Food & Coffee sits next
+ * to the schedule). Still edited in the Site Builder; rendered by <AgendaTabBlocks>.
+ */
+export const AGENDA_TAB_BLOCK_KINDS: ReadonlySet<BlockKind> = new Set<BlockKind>(['food']);
+
+const isVisibleNow = (b: SiteBlock, phase: EventPhase) =>
+  b.enabled && !REMOVED_BLOCK_KINDS.has(b.kind) && (b.visibleIn.length === 0 || b.visibleIn.includes(phase));
+
 export const BLOCK_CATALOG: BlockCatalogItem[] = [
   {
     kind: 'hero',
@@ -39,20 +56,6 @@ export const BLOCK_CATALOG: BlockCatalogItem[] = [
     category: 'core',
     description: 'Real-time organizer alerts pushed via SSE',
     defaultTitle: { en: 'Live Announcements', sk: 'Živé oznamy', de: 'Live-Mitteilungen' },
-  },
-  {
-    kind: 'now_next',
-    name: 'Now & Next',
-    category: 'core',
-    description: 'Parallel sessions running now + upcoming delayed times',
-    defaultTitle: { en: 'Now & Next', sk: 'Teraz a nasleduje', de: 'Jetzt & Danach' },
-  },
-  {
-    kind: 'agenda',
-    name: 'Agenda Preview',
-    category: 'core',
-    description: 'Compact day schedule with room filter',
-    defaultTitle: { en: 'Program Overview', sk: 'Prehľad programu', de: 'Programmübersicht' },
   },
   {
     kind: 'rooms_directions',
@@ -72,15 +75,8 @@ export const BLOCK_CATALOG: BlockCatalogItem[] = [
     kind: 'food',
     name: 'Food & Catering',
     category: 'info',
-    description: 'Lunch menu, coffee bars and dietary notes',
+    description: 'Lunch menu, coffee bars and dietary notes (shown in the Agenda tab)',
     defaultTitle: { en: 'Food & Coffee', sk: 'Občerstvenie', de: 'Verpflegung' },
-  },
-  {
-    kind: 'travel_international',
-    name: 'Travel & International',
-    category: 'info',
-    description: 'Airport, tram/shuttle & partner hotels for guests',
-    defaultTitle: { en: 'Travel & Hotels', sk: 'Cestovanie a hotely', de: 'Anreise & Hotels' },
   },
   {
     kind: 'speakers',
@@ -169,8 +165,9 @@ export function BlockListRenderer({
   const { lang } = useI18n();
   const phase = phaseOverride ?? snapshot.event.phase;
 
+  // Home: everything except blocks that live in the Agenda tab.
   const visibleBlocks = [...snapshot.blocks]
-    .filter((b) => b.enabled && (b.visibleIn.length === 0 || b.visibleIn.includes(phase)))
+    .filter((b) => isVisibleNow(b, phase) && !AGENDA_TAB_BLOCK_KINDS.has(b.kind))
     .sort((a, b) => a.position - b.position);
 
   return (
@@ -184,6 +181,22 @@ export function BlockListRenderer({
           callbacks={callbacks}
           compact={compact}
         />
+      ))}
+    </div>
+  );
+}
+
+/** The blocks shown in the participant's Agenda tab (see AGENDA_TAB_BLOCK_KINDS), e.g. Food & Coffee. */
+export function AgendaTabBlocks({ snapshot }: { snapshot: EventSnapshot }) {
+  const { lang } = useI18n();
+  const blocks = [...snapshot.blocks]
+    .filter((b) => isVisibleNow(b, snapshot.event.phase) && AGENDA_TAB_BLOCK_KINDS.has(b.kind))
+    .sort((a, b) => a.position - b.position);
+  if (blocks.length === 0) return null;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {blocks.map((block) => (
+        <SingleBlockRenderer key={block.id} block={block} snapshot={snapshot} lang={lang} callbacks={{}} compact />
       ))}
     </div>
   );
@@ -246,6 +259,7 @@ export function SingleBlockRenderer({
   const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5>(5);
   const [comment, setComment] = useState('');
   const [fbSent, setFbSent] = useState(false);
+  const [heroDetailsOpen, setHeroDetailsOpen] = useState(false);
 
   const langContent = block.content?.[lang];
   const blockContent =
@@ -255,7 +269,7 @@ export function SingleBlockRenderer({
   const title = pickLocalized(block.title, lang);
 
   if (block.kind === 'hero') {
-    const badge = String(blockContent.badge || 'DEUTSCHE TELEKOM · EVENTSCAPE');
+    const badge = String(blockContent.badge || 'DEUTSCHE TELEKOM · ROOMLY');
     const highlight = String(
       blockContent.highlight ||
         `${snapshot.event.expectedAttendees} attendees · ${snapshot.venue.city}`
@@ -264,13 +278,19 @@ export function SingleBlockRenderer({
     const diffMs = Number.isNaN(targetMs) ? 0 : targetMs - Date.now();
     const days = Math.max(0, Math.floor(diffMs / 86400000));
     const hours = Math.max(0, Math.floor((diffMs % 86400000) / 3600000));
-    const countdownLabel =
-      snapshot.event.phase === 'before' && diffMs > 0
-        ? `⏳ ${t('startsInPrefix')} ${days}d ${hours}h`
-        : snapshot.event.phase === 'after'
-        ? `✓ ${t('thankYouJoining')}`
-        : null;
+    // One status chip instead of "Starts in …" + "Before Event": a countdown already means "before".
+    const statusChip =
+      snapshot.event.phase === 'before' && diffMs > 0 ? (
+        <Badge tone="magenta">⏳ {days}d {hours}h</Badge>
+      ) : snapshot.event.phase === 'after' ? (
+        <Badge tone="neutral">✓ {t('phaseAfter')}</Badge>
+      ) : (
+        <PhaseBadge phase={snapshot.event.phase} />
+      );
+    const subtitle = loc(snapshot.event.subtitle);
 
+    // Compact header: badge line + status, title, and a "Details" toggle. Subtitle, date,
+    // venue and attendance only show after the toggle is opened.
     return (
       <div
         className="dt-network-dots dt-hero"
@@ -280,65 +300,95 @@ export function SingleBlockRenderer({
             : 'var(--dt-hero-bg)',
           border: '1px solid transparent',
           borderRadius: 'var(--dt-radius-lg)',
-          padding: compact ? 16 : 22,
+          padding: compact ? '12px 14px' : '14px 16px',
           position: 'relative',
           overflow: 'hidden',
           boxShadow: 'var(--dt-shadow)',
         }}
       >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 8,
-            marginBottom: 10,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {snapshot.event.theme?.logoImageUrl ? (
-              <img
-                src={snapshot.event.theme.logoImageUrl}
-                alt="Event Logo"
-                style={{ height: 26, maxWidth: 96, objectFit: 'contain', borderRadius: 4 }}
-              />
-            ) : null}
-            <span
-              style={{
-                fontSize: '0.7rem',
-                fontWeight: 800,
-                letterSpacing: '0.08em',
-                color: 'var(--dt-magenta-light)',
-              }}
-            >
-              {badge}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, minWidth: 0 }}>
+          {snapshot.event.theme?.logoImageUrl ? (
+            <img
+              src={snapshot.event.theme.logoImageUrl}
+              alt="Event Logo"
+              style={{ height: 20, maxWidth: 72, objectFit: 'contain', borderRadius: 4, flex: 'none' }}
+            />
+          ) : null}
+          <span
+            title={badge}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              fontSize: '0.64rem',
+              fontWeight: 800,
+              letterSpacing: '0.07em',
+              color: 'var(--dt-magenta-light)',
+            }}
+          >
+            {badge}
+          </span>
+          <span
+            style={{ flex: 'none', display: 'inline-flex' }}
+            title={snapshot.event.phase === 'before' && diffMs > 0 ? `${t('startsInPrefix')} ${days}d ${hours}h · ${t('phaseBefore')}` : undefined}
+          >
+            {statusChip}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: compact ? '1.2rem' : '1.35rem',
+              fontWeight: 800,
+              lineHeight: 1.15,
+              letterSpacing: '-0.02em',
+              minWidth: 0,
+            }}
+          >
+            {loc(snapshot.event.title)}
+          </h1>
+          <button
+            type="button"
+            onClick={() => setHeroDetailsOpen((v) => !v)}
+            aria-expanded={heroDetailsOpen}
+            style={{
+              flex: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '4px 10px',
+              borderRadius: 999,
+              border: '1px solid currentColor',
+              background: 'transparent',
+              color: 'inherit',
+              fontFamily: 'inherit',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              opacity: 0.9,
+            }}
+          >
+            {t('eventDetails')}
+            <span aria-hidden="true" style={{ display: 'inline-block', transition: 'transform 0.2s', transform: heroDetailsOpen ? 'rotate(180deg)' : 'none' }}>
+              ▾
             </span>
-          </div>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            {countdownLabel ? <Badge tone="magenta">{countdownLabel}</Badge> : null}
-            <PhaseBadge phase={snapshot.event.phase} />
-          </div>
+          </button>
         </div>
-        <h1
-          style={{
-            margin: '0 0 6px 0',
-            fontSize: compact ? '1.35rem' : '1.75rem',
-            fontWeight: 800,
-            lineHeight: 1.15,
-            letterSpacing: '-0.02em',
-          }}
-        >
-          {loc(snapshot.event.title)}
-        </h1>
-        <p style={{ margin: '0 0 14px 0', color: 'var(--dt-text-secondary)', fontSize: '0.92rem' }}>
-          {loc(snapshot.event.subtitle)}
-        </p>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: '0.8rem' }}>
-          <Badge tone="neutral">📅 {snapshot.event.date} · {snapshot.event.startTime}–{snapshot.event.endTime}</Badge>
-          <Badge tone="neutral">📍 {snapshot.venue.name}</Badge>
-          <Badge tone="magenta">{highlight}</Badge>
-        </div>
+        {heroDetailsOpen ? (
+          <div style={{ marginTop: 10 }}>
+            {subtitle ? (
+              <p style={{ margin: '0 0 10px 0', color: 'var(--dt-text-secondary)', fontSize: '0.88rem' }}>{subtitle}</p>
+            ) : null}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: '0.8rem' }}>
+              <Badge tone="neutral">📅 {snapshot.event.date} · {snapshot.event.startTime}–{snapshot.event.endTime}</Badge>
+              <Badge tone="neutral">📍 {snapshot.venue.name}</Badge>
+              <Badge tone="magenta">{highlight}</Badge>
+            </div>
+          </div>
+        ) : null}
         {snapshot.event.phase === 'after' && callbacks.onOpenTab ? (
           <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
             <Button size="sm" onClick={() => callbacks.onOpenTab?.('materials')}>
@@ -386,110 +436,6 @@ export function SingleBlockRenderer({
             </div>
           </div>
         ))}
-      </div>
-    );
-  }
-
-  if (block.kind === 'now_next') {
-    const liveSessions = snapshot.sessions.filter((s) => s.status === 'live');
-    const nextSessions = snapshot.sessions.filter((s) => s.status === 'scheduled').slice(0, 3);
-    const getRoomName = (roomId: string) =>
-      snapshot.venue.rooms.find((r) => r.id === roomId)?.name ?? roomId;
-
-    if (liveSessions.length === 0 && nextSessions.length === 0) {
-      return (
-        <Card>
-          <SectionHeading number="01" title={t('upNext')} />
-          <div style={{ fontSize: '0.88rem', color: 'var(--dt-text-secondary)' }}>
-            Schedule slots have not been added yet. Add sessions in Studio → Agenda.
-          </div>
-        </Card>
-      );
-    }
-
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {liveSessions.length > 0 ? (
-          <div>
-            <SectionHeading
-              number="01"
-              title={t('happeningNow')}
-              action={
-                callbacks.onOpenTab ? (
-                  <Button size="sm" variant="ghost" onClick={() => callbacks.onOpenTab?.('agenda')}>
-                    {t('navAgenda')} →
-                  </Button>
-                ) : null
-              }
-            />
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: compact || liveSessions.length === 1 ? '1fr' : 'repeat(auto-fit, minmax(240px, 1fr))',
-                gap: 10,
-              }}
-            >
-              {liveSessions.map((s) => (
-                <Card key={s.id} highlight onClick={() => callbacks.onSelectSession?.(s)}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-                    <SessionStatusBadge status={s.status} delayMin={s.delayMin} />
-                    <span className="dt-tabular" style={{ fontSize: '0.82rem', color: 'var(--dt-text-secondary)' }}>
-                      {s.startTime}–{s.endTime}
-                    </span>
-                  </div>
-                  <div style={{ fontWeight: 700, fontSize: '0.98rem', marginBottom: 6 }}>
-                    {loc(s.title)}
-                  </div>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--dt-magenta-light)', fontWeight: 600 }}>
-                    📍 {getRoomName(s.roomId)}
-                  </div>
-                </Card>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {nextSessions.length > 0 ? (
-          <div>
-            <SectionHeading
-              number={liveSessions.length > 0 ? '02' : '01'}
-              title={t('upNext')}
-              action={
-                liveSessions.length === 0 && callbacks.onOpenTab ? (
-                  <Button size="sm" variant="ghost" onClick={() => callbacks.onOpenTab?.('agenda')}>
-                    {t('navAgenda')} →
-                  </Button>
-                ) : null
-              }
-            />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {nextSessions.map((s) => (
-                <Card key={s.id} onClick={() => callbacks.onSelectSession?.(s)}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.95rem', marginBottom: 3 }}>
-                        {loc(s.title)}
-                      </div>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--dt-text-secondary)' }}>
-                        📍 {getRoomName(s.roomId)} · {s.track}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                      <TimeDisplay
-                        startTime={s.startTime}
-                        endTime={s.endTime}
-                        originalStartTime={s.originalStartTime}
-                        originalEndTime={s.originalEndTime}
-                        delayMin={s.delayMin}
-                      />
-                      {s.delayMin > 0 ? <SessionStatusBadge status={s.status} delayMin={s.delayMin} /> : null}
-                    </div>
-                  </div>
-                </Card>
-              ))}
-            </div>
-          </div>
-        ) : null}
       </div>
     );
   }
@@ -548,18 +494,6 @@ export function SingleBlockRenderer({
           {blockContent.lunch ? <div>{String(blockContent.lunch)}</div> : null}
           {blockContent.coffee ? <div>{String(blockContent.coffee)}</div> : null}
           {blockContent.dietary ? <div>{String(blockContent.dietary)}</div> : null}
-        </div>
-      </Card>
-    );
-  }
-
-  if (block.kind === 'travel_international') {
-    return (
-      <Card>
-        <SectionHeading title={`✈ ${title}`} />
-        <div style={{ display: 'grid', gap: 8, fontSize: '0.88rem', color: 'var(--dt-text-secondary)' }}>
-          {blockContent.airport ? <div>{String(blockContent.airport)}</div> : null}
-          {blockContent.hotel ? <div>{String(blockContent.hotel)}</div> : null}
         </div>
       </Card>
     );
@@ -771,61 +705,6 @@ export function SingleBlockRenderer({
   }
 
   // agenda, materials, sponsors, custom fallback
-  if (block.kind === 'agenda') {
-    const getRoomName = (roomId: string) =>
-      snapshot.venue.rooms.find((r) => r.id === roomId)?.name ?? roomId;
-    return (
-      <Card>
-        <SectionHeading
-          title={title}
-          action={
-            callbacks.onOpenTab ? (
-              <Button size="sm" variant="ghost" onClick={() => callbacks.onOpenTab?.('agenda')}>
-                {t('navAgenda')} →
-              </Button>
-            ) : null
-          }
-        />
-        {snapshot.sessions.length === 0 ? (
-          <div style={{ fontSize: '0.84rem', color: 'var(--dt-text-secondary)' }}>
-            No sessions scheduled yet.
-          </div>
-        ) : (
-          <div style={{ display: 'grid', gap: 6 }}>
-            {[...snapshot.sessions]
-              .sort((a, b) => a.startTime.localeCompare(b.startTime))
-              .slice(0, 5)
-              .map((s) => (
-              <div
-                key={s.id}
-                onClick={() => callbacks.onSelectSession?.(s)}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '7px 10px',
-                  borderRadius: 8,
-                  background: 'var(--dt-bg-input)',
-                  border: '1px solid var(--dt-border)',
-                  cursor: callbacks.onSelectSession ? 'pointer' : 'default',
-                  gap: 8,
-                }}
-              >
-                <div style={{ fontSize: '0.84rem' }}>
-                  <span className="dt-tabular" style={{ fontWeight: 800, color: 'var(--dt-magenta-light)', marginRight: 8 }}>
-                    {s.startTime}–{s.endTime}
-                  </span>
-                  <strong>{loc(s.title)}</strong>
-                </div>
-                <Badge tone="neutral">{getRoomName(s.roomId)}</Badge>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
-    );
-  }
-
   if (block.kind === 'materials') {
     return (
       <Card>

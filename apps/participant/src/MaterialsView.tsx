@@ -23,7 +23,7 @@ export function MaterialsView({ snapshot }: { snapshot: EventSnapshot }) {
 
   const downloadCertificate = () => {
     const html = `<!doctype html><html><body style="font-family:sans-serif;padding:48px;background:#0b0b10;color:#fff;border:6px solid #e20074;">
-      <div style="color:#e20074;font-weight:900;font-size:20px;">DEUTSCHE TELEKOM · EVENTSCAPE</div>
+      <div style="color:#e20074;font-weight:900;font-size:20px;">DEUTSCHE TELEKOM · ROOMLY</div>
       <h1 style="font-size:36px;margin:20px 0 8px;">Certificate of Attendance</h1>
       <p style="font-size:18px;">This confirms participation in <strong>${loc(snapshot.event.title)}</strong> on ${snapshot.event.date}.</p>
     </body></html>`;

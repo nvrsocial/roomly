@@ -16,11 +16,18 @@ import { LiveControlView } from './LiveControlView';
 import { AgendaEditorView } from './AgendaEditorView';
 import { SiteBuilderView } from './SiteBuilderView';
 import { AttendeesImportView } from './AttendeesImportView';
-import { AllEventsInbox, CopilotPanel, TechnicianView } from './InboxAndTechViews';
+import { CopilotPanel, EventInbox, TechnicianView } from './InboxAndTechViews';
 import { PublishShareView } from './PublishShareView';
+import { useParticipantOrigin } from './participantUrl';
 import { MaterialsInsightsView } from './MaterialsInsightsView';
 
-type StudioTab = 'overview' | 'live' | 'agenda' | 'builder' | 'attendees' | 'publish' | 'inbox' | 'insights' | 'technician';
+// Copilot panel size. Below 460px wide the header wraps; below 400px high the input row is pushed out.
+// The key is v2 so sizes saved with the old, smaller minimum are dropped.
+const COPILOT_SIZE_KEY = 'eventscape_studio_copilot_size_v2';
+const COPILOT_MIN = { w: 460, h: 400 };
+const COPILOT_DEFAULT = { w: 470, h: 440 };
+
+type StudioTab ='overview' | 'live' | 'agenda' | 'builder' | 'attendees' | 'publish' | 'inbox' | 'insights' | 'technician';
 
 /**
  * Studio frame, same model as the EventScape admin:
@@ -57,7 +64,53 @@ function StudioShell({
   const { t, loc } = useI18n();
   const [tab, setTab] = useState<StudioTab>('overview');
   const [showCopilot, setShowCopilot] = useState(false);
-  const newQuestions = events.reduce((n, e) => n + e.questions.filter((q) => q.status === 'new').length, 0);
+  const [copilotSize, setCopilotSize] = useState<{ w: number; h: number }>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(COPILOT_SIZE_KEY) || 'null');
+      if (saved && typeof saved.w === 'number' && typeof saved.h === 'number') {
+        return { w: Math.max(saved.w, COPILOT_MIN.w), h: Math.max(saved.h, COPILOT_MIN.h) };
+      }
+    } catch {
+      /* no saved size */
+    }
+    return COPILOT_DEFAULT;
+  });
+
+  // The panel is pinned bottom-right, so it grows up and to the left:
+  // the left edge changes width, the top edge height, the top-left corner both.
+  const startCopilotResize = (e: React.PointerEvent<HTMLDivElement>, axis: 'x' | 'y' | 'xy') => {
+    e.preventDefault();
+    const resizeX = axis !== 'y';
+    const resizeY = axis !== 'x';
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const start = copilotSize;
+    let last = start;
+    const onMove = (ev: PointerEvent) => {
+      last = {
+        w: resizeX ? Math.round(Math.min(Math.max(start.w + startX - ev.clientX, COPILOT_MIN.w), window.innerWidth - 44)) : start.w,
+        h: resizeY ? Math.round(Math.min(Math.max(start.h + startY - ev.clientY, COPILOT_MIN.h), window.innerHeight - 44)) : start.h,
+      };
+      setCopilotSize(last);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      try {
+        localStorage.setItem(COPILOT_SIZE_KEY, JSON.stringify(last));
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = axis === 'x' ? 'ew-resize' : axis === 'y' ? 'ns-resize' : 'nwse-resize';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+  // Inbox belongs to the selected event, so the badge counts only its open questions.
+  const newQuestions = activeSnapshot.questions.filter((q) => q.status === 'new').length;
   const isLive = activeSnapshot.event.phase === 'during';
 
   const openEvent = (id: string, page: StudioTab) => {
@@ -71,12 +124,17 @@ function StudioShell({
     </button>
   );
 
-  const participantDeepLink = `http://localhost:5173/?event=${encodeURIComponent(activeSnapshot.event.id)}`;
+  const participantOrigin = useParticipantOrigin();
+  // On Events (all events) open the participant start page; inside an event, open that event's site.
+  const participantDeepLink =
+    tab === 'overview'
+      ? `${participantOrigin}/`
+      : `${participantOrigin}/?event=${encodeURIComponent(activeSnapshot.event.id)}`;
 
   return (
     <div className="es-app">
       <header className="es-topbar">
-        <div className="es-brand"><DtMark size={26} /><span>EventScape</span><span className="es-tag">Studio</span></div>
+        <div className="es-brand"><DtMark size={26} /><span>Roomly</span><span className="es-tag">Studio</span></div>
         <Segmented<Role>
           label="Role"
           value={role}
@@ -98,9 +156,9 @@ function StudioShell({
       <div className="es-studio">
         <aside className="es-side">
           <nav className="es-nav" aria-label="Studio">
-            {item('inbox', 'inbox', t('inbox'), newQuestions ? <span className="es-badge">{newQuestions}</span> : null)}
             {item('overview', 'calendar', 'Events', <span className="es-count">{events.length}</span>)}
             <div className="es-sep" />
+            {item('inbox', 'inbox', t('inbox'), newQuestions ? <span className="es-badge">{newQuestions}</span> : null)}
             {item('live', 'live', t('liveControl'), isLive ? <span className="es-live-dot" /> : null)}
             {item('agenda', 'list', t('agendaEditor'), <span className="es-count">{activeSnapshot.sessions.length}</span>)}
             {item('attendees', 'users', 'Attendance')}
@@ -134,7 +192,7 @@ function StudioShell({
             />
           ) : null}
 
-          {tab === 'inbox' ? <AllEventsInbox events={events} onUpdated={replaceSnapshot} /> : null}
+          {tab === 'inbox' ? <EventInbox key={activeSnapshot.event.id} snapshot={activeSnapshot} onUpdated={replaceSnapshot} /> : null}
 
           {tab === 'live' ? (
             <LiveControlView key={activeSnapshot.event.id} snapshot={activeSnapshot} onUpdated={replaceSnapshot} />
@@ -173,7 +231,10 @@ function StudioShell({
 
       {/* AI Copilot: a chat bubble bottom right, opened on demand */}
       {showCopilot ? (
-        <div className="es-copilot" role="dialog" aria-label="AI Copilot">
+        <div className="es-copilot" role="dialog" aria-label="AI Copilot" style={{ width: copilotSize.w, height: copilotSize.h }}>
+          <div className="es-copilot-edge es-copilot-edge-left" onPointerDown={(e) => startCopilotResize(e, 'x')} aria-hidden="true" />
+          <div className="es-copilot-edge es-copilot-edge-top" onPointerDown={(e) => startCopilotResize(e, 'y')} aria-hidden="true" />
+          <div className="es-copilot-grip" onPointerDown={(e) => startCopilotResize(e, 'xy')} title="Drag to resize" aria-hidden="true" />
           <CopilotPanel
             onClose={() => setShowCopilot(false)}
             snapshot={activeSnapshot}
@@ -245,7 +306,7 @@ export function App() {
   if (!activeSnapshot) {
     return (
       <div style={{ padding: 40, textAlign: 'center', color: 'var(--dt-text-secondary)', background: 'var(--dt-bg)', minHeight: '100vh' }}>
-        Loading EventScape Studio...
+        Loading Roomly Studio...
       </div>
     );
   }

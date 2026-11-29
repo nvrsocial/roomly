@@ -64,18 +64,6 @@ export function buildTemplateBlocks(opts: {
       content: { en: {}, sk: {}, de: {} },
     },
     {
-      id: `blk-now-${uid()}`,
-      eventId,
-      kind: 'now_next',
-      position: 2,
-      enabled: true,
-      visibleIn: ['before', 'during'],
-      audience: 'all',
-      title: { en: 'Now & Next', sk: 'Teraz a nasleduje', de: 'Jetzt & Danach' },
-      config: { maxNext: 3, showRooms: true },
-      content: { en: {}, sk: {}, de: {} },
-    },
-    {
       id: `blk-rooms-${uid()}`,
       eventId,
       kind: 'rooms_directions',
@@ -134,31 +122,6 @@ export function buildTemplateBlocks(opts: {
 
   if (audience === 'external') {
     blocks.push(
-      {
-        id: `blk-travel-${uid()}`,
-        eventId,
-        kind: 'travel_international',
-        position: blocks.length,
-        enabled: true,
-        visibleIn: ['before', 'during'],
-        audience: 'all',
-        title: { en: 'Travel & Hotels', sk: 'Cestovanie a hotely', de: 'Anreise & Hotels' },
-        config: {},
-        content: {
-          en: {
-            airport: `Venue address: ${venue.address}, ${venue.city}.`,
-            hotel: 'Add partner hotel or shuttle information in Site Builder.',
-          },
-          sk: {
-            airport: `Adresa podujatia: ${venue.address}, ${venue.city}.`,
-            hotel: 'Doplňte odporúčaný hotel alebo dopravu v Editore stránky.',
-          },
-          de: {
-            airport: `Veranstaltungsort: ${venue.address}, ${venue.city}.`,
-            hotel: 'Partnerhotel oder Shuttle-Hinweise im Site-Builder ergänzen.',
-          },
-        },
-      },
       {
         id: `blk-faq-${uid()}`,
         eventId,

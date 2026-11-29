@@ -280,7 +280,7 @@ export function createInitialSnapshots(): EventSnapshot[] {
             id: 'mat-b2',
             title: {
               en: 'Reusable Design System Kit.pdf',
-              sk: 'Dizajn systém EventScape.pdf',
+              sk: 'Dizajn systém Roomly.pdf',
               de: 'Reusable Design System Kit.pdf',
             },
             kind: 'slides',
@@ -380,18 +380,6 @@ export function createInitialSnapshots(): EventSnapshot[] {
         content: { en: {}, sk: {}, de: {} },
       },
       {
-        id: 'blk-now-next',
-        eventId: 'evt-tech-forward',
-        kind: 'now_next',
-        position: 2,
-        enabled: true,
-        visibleIn: ['during'],
-        audience: 'all',
-        title: { en: 'Now & Next', sk: 'Teraz a nasleduje', de: 'Jetzt & Danach' },
-        config: { maxNext: 3, showRooms: true },
-        content: { en: {}, sk: {}, de: {} },
-      },
-      {
         id: 'blk-rooms',
         eventId: 'evt-tech-forward',
         kind: 'rooms_directions',
@@ -457,31 +445,6 @@ export function createInitialSnapshots(): EventSnapshot[] {
         },
       },
       {
-        id: 'blk-travel',
-        eventId: 'evt-tech-forward',
-        kind: 'travel_international',
-        position: 6,
-        enabled: true,
-        visibleIn: ['before', 'during'],
-        audience: 'all',
-        title: { en: 'Travel & International Guests', sk: 'Cestovanie a zahraniční hostia', de: 'Anreise & Internationale Gäste' },
-        config: {},
-        content: {
-          en: {
-            airport: 'Košice Airport (KSC) is 12 min by taxi (~€14). Tram 6 & 9 stop directly at BCT (stop: Moldavská).',
-            hotel: 'Partner hotel: DoubleTree by Hilton Košice (8 min by taxi).',
-          },
-          sk: {
-            airport: 'Letisko Košice (KSC) je vzdialené 12 min taxíkom (~14 €). Električka 6 a 9 stojí priamo pri BCT.',
-            hotel: 'Partnerský hotel: DoubleTree by Hilton Košice (8 min taxíkom).',
-          },
-          de: {
-            airport: 'Flughafen Košice (KSC) 12 Min. per Taxi (~14 €). Straßenbahn 6 & 9 halten direkt am BCT.',
-            hotel: 'Partnerhotel: DoubleTree by Hilton Košice (8 Min. per Taxi).',
-          },
-        },
-      },
-      {
         id: 'blk-speakers',
         eventId: 'evt-tech-forward',
         kind: 'speakers',
@@ -506,19 +469,19 @@ export function createInitialSnapshots(): EventSnapshot[] {
         content: {
           en: {
             items: [
-              { q: 'Do I need to install a mobile app?', a: 'No! EventScape runs directly in your mobile or desktop browser.' },
+              { q: 'Do I need to install a mobile app?', a: 'No! Roomly runs directly in your mobile or desktop browser.' },
               { q: 'When are speaker slides available?', a: 'Slides unlock automatically in the Materials tab right after each session finishes.' },
             ],
           },
           sk: {
             items: [
-              { q: 'Musím si inštalovať mobilnú aplikáciu?', a: 'Nie! EventScape funguje priamo v prehliadači bez inštalácie.' },
+              { q: 'Musím si inštalovať mobilnú aplikáciu?', a: 'Nie! Roomly funguje priamo v prehliadači bez inštalácie.' },
               { q: 'Kedy budú dostupné prezentácie?', a: 'Prezentácie sa automaticky odomknú v záložke Materiály hneď po skončení sekcie.' },
             ],
           },
           de: {
             items: [
-              { q: 'Muss ich eine App installieren?', a: 'Nein! EventScape läuft direkt im Browser.' },
+              { q: 'Muss ich eine App installieren?', a: 'Nein! Roomly läuft direkt im Browser.' },
               { q: 'Wann sind die Folien verfügbar?', a: 'Folien werden direkt nach Session-Ende unter Materialien freigeschaltet.' },
             ],
           },
@@ -811,18 +774,6 @@ export function createInitialSnapshots(): EventSnapshot[] {
           sk: { badge: 'INTERNÉ · MICROSOFT ENTRA ID', highlight: '42 zamestnancov · Košice Hub K2' },
           de: { badge: 'INTERN · MICROSOFT ENTRA ID', highlight: '42 Mitarbeitende · Košice Hub K2' },
         },
-      },
-      {
-        id: 'blk-k2-now',
-        eventId: 'evt-internal-k2',
-        kind: 'now_next',
-        position: 1,
-        enabled: true,
-        visibleIn: ['before', 'during'],
-        audience: 'all',
-        title: { en: 'Now & Next', sk: 'Teraz a nasleduje', de: 'Jetzt & Danach' },
-        config: { maxNext: 2, showRooms: true },
-        content: { en: {}, sk: {}, de: {} },
       },
       {
         id: 'blk-k2-rooms',

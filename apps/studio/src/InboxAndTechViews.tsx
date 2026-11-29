@@ -9,29 +9,27 @@ import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
 import { Badge, Button, Card, PageHead } from '@eventscape/ui';
 
-/** Inbox for ALL events: questions the AI could not answer, newest-open first, each tagged with its event. */
-export function AllEventsInbox({
-  events,
+/** Inbox for the SELECTED event: questions the AI could not answer, open ones first. */
+export function EventInbox({
+  snapshot,
   onUpdated,
 }: {
-  events: EventSnapshot[];
+  snapshot: EventSnapshot;
   onUpdated: (snap: EventSnapshot) => void;
 }) {
-  const { t } = useI18n();
-  const items = events
-    .flatMap((snap) => snap.questions.map((q) => ({ snap, q })))
-    .sort((a, b) => Number(a.q.status !== 'new') - Number(b.q.status !== 'new'));
+  const { t, loc } = useI18n();
+  const items = [...snapshot.questions].sort((a, b) => Number(a.status !== 'new') - Number(b.status !== 'new'));
 
   return (
     <div className="es-page">
       <PageHead
         title={t('inbox')}
-        sub="Questions the AI could not answer, from all events. Answering once teaches the bot for everyone."
+        sub={`Questions the AI could not answer at ${loc(snapshot.event.title)}. Answering once teaches the bot for everyone.`}
       />
-      {items.length === 0 ? <p className="es-muted">No questions yet. When the AI can't answer, participants can send their question here.</p> : null}
+      {items.length === 0 ? <p className="es-muted">No questions for this event yet. When the AI can't answer, participants can send their question here.</p> : null}
       <div style={{ display: 'grid', gap: 10 }}>
-        {items.map(({ snap, q }) => (
-          <QuestionCard key={`${snap.event.id}-${q.id}`} snapshot={snap} question={q} onUpdated={onUpdated} />
+        {items.map((q) => (
+          <QuestionCard key={q.id} snapshot={snapshot} question={q} onUpdated={onUpdated} />
         ))}
       </div>
     </div>
@@ -48,7 +46,7 @@ function QuestionCard({
   question: EventSnapshot['questions'][number];
   onUpdated: (snap: EventSnapshot) => void;
 }) {
-  const { t, loc } = useI18n();
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [alsoAnnounce, setAlsoAnnounce] = useState(false);
@@ -74,11 +72,11 @@ function QuestionCard({
     <Card>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
         <div style={{ minWidth: 0 }}>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-            <Badge tone={snapshot.event.audience === 'external' ? 'magenta' : 'neutral'}>{snapshot.event.audience === 'external' ? 'External' : 'Internal'}</Badge>
-            <Badge tone="neutral">{loc(snapshot.event.title)}</Badge>
-            {q.askCount > 1 ? <Badge tone="warn">{q.askCount} people asked</Badge> : null}
-          </div>
+          {q.askCount > 1 ? (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+              <Badge tone="warn">{q.askCount} people asked</Badge>
+            </div>
+          ) : null}
           <div style={{ fontWeight: 700, fontSize: '1.02rem' }}>{q.question}</div>
           <div className="es-muted">{q.language.toUpperCase()}{q.addedToKnowledge ? ' · added to AI knowledge' : ''}</div>
         </div>
@@ -291,6 +289,15 @@ export function CopilotPanel({
   ]);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  // True from the mic click until the next click (or Send / New / close). While true, the
+  // browser's own end of recognition (after a pause) just restarts it.
+  const keepListeningRef = useRef(false);
+
+  const stopVoice = () => {
+    keepListeningRef.current = false;
+    recognitionRef.current?.stop();
+    setListening(false);
+  };
 
   const speechSupported =
     typeof window !== 'undefined' &&
@@ -318,13 +325,13 @@ export function CopilotPanel({
 
   useEffect(() => {
     return () => {
+      keepListeningRef.current = false;
       recognitionRef.current?.stop();
     };
   }, []);
 
   const resetChat = () => {
-    recognitionRef.current?.stop();
-    setListening(false);
+    stopVoice();
     setPrompt('');
     setVoiceError('');
     setTurns([buildWelcomeTurn(lang, loc(snapshot.event.title))]);
@@ -333,8 +340,7 @@ export function CopilotPanel({
   const toggleVoice = () => {
     setVoiceError('');
     if (listening) {
-      recognitionRef.current?.stop();
-      setListening(false);
+      stopVoice();
       return;
     }
     const win = window as unknown as Record<string, unknown>;
@@ -356,24 +362,52 @@ export function CopilotPanel({
       return;
     }
 
-    const baseText = prompt.trim();
+    const join = (a: string, b: string) => [a.trim(), b.trim()].filter(Boolean).join(' ');
+    // Text that is final: what was typed before + everything from earlier recognition runs.
+    let committed = prompt.trim();
+    // Final text of the current run; moved into `committed` when the browser restarts the run.
+    let runFinal = '';
+
     const rec = new SpeechCtor();
     rec.lang = SPEECH_LOCALE[voiceLang];
     rec.interimResults = true;
-    rec.continuous = false;
+    rec.continuous = true; // do not stop after the first pause
     rec.onresult = (evt) => {
-      let spoken = '';
+      let finalText = '';
+      let interim = '';
       for (let i = 0; i < evt.results.length; i += 1) {
-        spoken += evt.results[i][0].transcript;
+        if (evt.results[i].isFinal) finalText += evt.results[i][0].transcript;
+        else interim += evt.results[i][0].transcript;
       }
-      setPrompt(baseText ? `${baseText} ${spoken.trim()}` : spoken.trim());
+      runFinal = finalText;
+      setPrompt(join(join(committed, finalText), interim));
     };
     rec.onerror = (evt) => {
-      setVoiceError(evt.error === 'not-allowed' ? 'Microphone access denied.' : 'Voice input stopped.');
+      // 'no-speech' (long silence) and 'aborted' are normal here: onend restarts the run.
+      if (evt.error === 'no-speech' || evt.error === 'aborted') return;
+      keepListeningRef.current = false;
+      setVoiceError(
+        evt.error === 'not-allowed' || evt.error === 'service-not-allowed'
+          ? 'Microphone access denied.'
+          : 'Voice input stopped.'
+      );
       setListening(false);
     };
-    rec.onend = () => setListening(false);
+    rec.onend = () => {
+      committed = join(committed, runFinal);
+      runFinal = '';
+      if (keepListeningRef.current && recognitionRef.current === rec) {
+        try {
+          rec.start(); // Chrome still ends a run after a long silence; keep going until the user clicks
+          return;
+        } catch {
+          keepListeningRef.current = false;
+        }
+      }
+      setListening(false);
+    };
     recognitionRef.current = rec;
+    keepListeningRef.current = true;
     setListening(true);
     rec.start();
   };
@@ -381,8 +415,7 @@ export function CopilotPanel({
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
-    recognitionRef.current?.stop();
-    setListening(false);
+    stopVoice();
     setVoiceError('');
     setPrompt('');
 
@@ -470,17 +503,10 @@ export function CopilotPanel({
     );
   };
 
-  const quickCommands = [
-    'Create a new hackathon site for 150 guests',
-    'Lunch is 10 minutes late, tell everyone',
-    'Add Wi-Fi & parking block at the top',
-    "What's missing before I publish?",
-  ];
-
   const hasPendingTurn = turns.some((item) => item.changeSet?.status === 'pending');
 
   return (
-    <Card highlight style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 'calc(100vh - 110px)' }}>
+    <Card highlight style={{ display: 'flex', flexDirection: 'column', gap: 10, height: '100%', boxSizing: 'border-box' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <div>
           <strong style={{ fontSize: '0.96rem' }}>✦ {t('copilotTitle')}</strong>
@@ -501,35 +527,11 @@ export function CopilotPanel({
         </div>
       </div>
 
-      {turns.length <= 1 ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {quickCommands.map((cmd) => (
-            <button
-              key={cmd}
-              onClick={() => sendMessage(cmd)}
-              style={{
-                textAlign: 'left',
-                padding: '6px 9px',
-                borderRadius: 8,
-                border: '1px solid var(--dt-border)',
-                background: 'var(--dt-bg-input)',
-                color: 'var(--dt-text-secondary)',
-                fontSize: '0.75rem',
-                cursor: 'pointer',
-              }}
-            >
-              “{cmd}”
-            </button>
-          ))}
-        </div>
-      ) : null}
-
       <div
         className="dt-scrollbar"
         style={{
           flex: 1,
-          minHeight: 180,
-          maxHeight: 420,
+          minHeight: 120,
           overflowY: 'auto',
           display: 'flex',
           flexDirection: 'column',

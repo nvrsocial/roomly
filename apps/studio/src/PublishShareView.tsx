@@ -3,6 +3,7 @@ import type { EventSnapshot } from '@eventscape/types';
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
 import { Badge, Button, Card, QrCodeBox, PageHead } from '@eventscape/ui';
+import { useParticipantOrigin } from './participantUrl';
 
 export function PublishShareView({
   snapshot,
@@ -15,8 +16,9 @@ export function PublishShareView({
 }) {
   const { loc } = useI18n();
   const [copied, setCopied] = useState('');
+  const participantOrigin = useParticipantOrigin();
 
-  const eventUrl = `http://localhost:5173/?code=${encodeURIComponent(snapshot.event.accessCode)}`;
+  const eventUrl = `${participantOrigin}/?code=${encodeURIComponent(snapshot.event.accessCode)}`;
 
   const copyText = async (label: string, text: string) => {
     await navigator.clipboard?.writeText(text).catch(() => {});
@@ -33,7 +35,7 @@ export function PublishShareView({
 
   const downloadPoster = () => {
     const html = `<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:48px;background:#0b0b10;color:#fff;border:8px solid #e20074;">
-      <div style="color:#e20074;font-weight:900;font-size:20px;letter-spacing:2px;">DEUTSCHE TELEKOM · EVENTSCAPE</div>
+      <div style="color:#e20074;font-weight:900;font-size:20px;letter-spacing:2px;">DEUTSCHE TELEKOM · ROOMLY</div>
       <h1 style="font-size:40px;margin:24px 0 8px;">${loc(snapshot.event.title)}</h1>
       <p style="color:#b9b9cc;font-size:18px;">${snapshot.event.date} · ${snapshot.venue.name}</p>
       <div style="margin:28px auto;padding:20px;background:#fff;color:#111;display:inline-block;border-radius:16px;">
@@ -172,7 +174,7 @@ export function PublishShareView({
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
           {snapshot.venue.rooms.map((r) => {
-            const roomUrl = `http://localhost:5173/?event=${encodeURIComponent(snapshot.event.id)}&room=${encodeURIComponent(r.id)}`;
+            const roomUrl = `${participantOrigin}/?event=${encodeURIComponent(snapshot.event.id)}&room=${encodeURIComponent(r.id)}`;
             return (
               <div key={r.id} style={{ padding: 10, borderRadius: 8, background: 'var(--dt-bg-input)', border: '1px solid var(--dt-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <div>
