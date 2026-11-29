@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roomly Studio · Technician access (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #f4f4f4; --card: #fff; --ink: #191919; --muted: #6b6b6b; --faint: #9a9a9a;
+    --line: #e3e3e3; --input: #f7f7f7; --code: #fafafa;
+    --magenta: #e20074; --magenta-text: #c00063; --magenta-soft: #fde6f1;
+    --green: #1a7f37; --green-soft: #e6f4ea; --orange: #b35c00; --orange-soft: #fff1e0; --red: #c62828;
+    --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Figtree, system-ui, sans-serif; background: var(--bg); color: var(--ink); font-size: 14px; }
+  button, input, textarea, select { font-family: inherit; font-size: inherit; color: inherit; }
+  button { cursor: pointer; }
+
+  .topbar { height: 56px; background: var(--card); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 16px; padding: 0 20px; position: sticky; top: 0; z-index: 5; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+  .brand-mark { width: 28px; height: 28px; border-radius: 7px; background: var(--magenta); color: #fff; display: grid; place-items: center; font-weight: 700; }
+  .seg { display: inline-flex; background: var(--input); border: 1px solid var(--line); border-radius: 999px; padding: 3px; margin: 0 auto; }
+  .seg button { border: 0; background: none; padding: 5px 14px; border-radius: 999px; font-weight: 600; color: var(--muted); }
+  .seg button.on { background: var(--ink); color: #fff; }
+  .top-right { display: flex; gap: 8px; }
+
+  .btn { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 6px 12px; font-weight: 600; font-size: 13px; }
+  .btn:hover { border-color: #c9c9c9; }
+  .btn.primary { background: var(--magenta); border-color: var(--magenta); color: #fff; }
+  .btn.primary:hover { background: #c4006a; }
+  .btn.sm { padding: 4px 10px; font-size: 12px; }
+
+  .layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: calc(100vh - 56px); }
+  .sidebar { background: var(--card); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 56px; height: calc(100vh - 56px); overflow-y: auto; }
+  .nav { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; color: var(--muted); font-weight: 500; border: 0; background: none; text-align: left; width: 100%; }
+  .nav:hover { background: var(--input); color: var(--ink); }
+  .nav.on { background: var(--magenta-soft); color: var(--magenta-text); font-weight: 600; }
+  .nav .ico { width: 18px; text-align: center; }
+  .nav.dim { opacity: .55; cursor: default; }
+  .sep { height: 1px; background: var(--line); margin: 8px 6px; }
+  .group-label { font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--faint); padding: 6px 10px 4px; display: flex; gap: 6px; align-items: center; }
+  .tech-only { display: none; }
+  body.tech .tech-only { display: flex; }
+  body.tech .group-label.tech-only { display: flex; }
+  .event-pill { margin-top: auto; border: 1px solid var(--line); border-radius: 10px; padding: 10px; font-size: 12px; color: var(--muted); }
+  .event-pill b { display: block; color: var(--ink); font-size: 13px; }
+
+  main { padding: 26px 30px 40px; min-width: 0; }
+  .page { display: none; }
+  .page.on { display: block; }
+  .head h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+  .head p { margin: 4px 0 18px; color: var(--muted); }
+  .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--magenta-soft); color: var(--magenta-text); letter-spacing: .03em; margin-bottom: 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .card + .card { margin-top: 14px; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .grow { flex: 1; }
+  .pill { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 12px; font-size: 12.5px; font-weight: 600; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+  .pill.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #bbb; display: inline-block; }
+  .dot.green { background: #2ea44f; } .dot.orange { background: #f08c00; }
+  .tag { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--input); color: var(--muted); font-weight: 600; }
+  .tag.orange { background: var(--orange-soft); color: var(--orange); }
+  .tag.green { background: var(--green-soft); color: var(--green); }
+  .note { font-size: 12.5px; color: var(--muted); padding: 10px 14px; border-top: 1px solid var(--line); background: #fcfcfc; }
+  input.search { border: 1px solid var(--line); background: var(--input); border-radius: 8px; padding: 6px 10px; width: 240px; }
+
+  .editor { font-family: var(--mono); font-size: 12.5px; line-height: 1.65; width: 100%; border: 0; outline: 0; resize: none; background: var(--code); padding: 12px 14px; min-height: 360px; tab-size: 2; white-space: pre; }
+  .split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); }
+  .split > :first-child { border-right: 1px solid var(--line); min-width: 0; }
+  .actions { display: flex; gap: 8px; padding: 10px 14px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); }
+
+  .stage { background: #ececec; display: grid; place-items: center; padding: 18px; gap: 8px; }
+  .phone { width: 260px; height: 500px; border: 10px solid #111; border-radius: 38px; background: #fff; overflow: hidden; position: relative; }
+  .phone iframe { width: 100%; height: calc(100% - 46px); border: 0; display: block; }
+  .phone-tabs { position: absolute; left: 0; right: 0; bottom: 0; height: 46px; border-top: 1px solid var(--line); display: flex; justify-content: space-around; align-items: center; font-size: 10px; color: var(--muted); background: #fff; }
+  .phone-tabs .on { color: var(--magenta-text); font-weight: 700; }
+  .stage small { color: var(--muted); }
+
+  .tree { background: #fcfcfc; border-right: 1px solid var(--line); padding: 8px; min-width: 0; }
+  .tree button { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; padding: 6px 10px; border-radius: 7px; color: var(--muted); font-family: var(--mono); font-size: 12.5px; text-align: left; }
+  .tree button:hover { background: var(--input); color: var(--ink); }
+  .tree button.on { background: var(--magenta-soft); color: var(--magenta-text); font-weight: 600; }
+  .tree .dir { font-family: var(--mono); font-size: 12px; color: var(--ink); padding: 8px 10px 2px; font-weight: 500; }
+  .tree .file { padding-left: 22px; }
+  .two { display: grid; grid-template-columns: 220px minmax(0, 1fr); }
+  .status { font-size: 12.5px; font-weight: 600; }
+  .status.ok { color: var(--green); } .status.bad { color: var(--red); }
+  .viewer { font-family: var(--mono); font-size: 12.5px; line-height: 1.65; background: var(--code); padding: 12px 0; margin: 0; overflow: auto; max-height: 460px; }
+  .viewer .l { display: block; padding: 0 14px; white-space: pre; }
+  .viewer .l::before { content: attr(data-n); display: inline-block; width: 34px; color: #bbb; text-align: right; margin-right: 14px; }
+  .viewer mark { background: #ffe58a; }
+
+  .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; padding: 16px; }
+  .grid-form label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+  .grid-form input { width: 100%; border: 1px solid var(--line); background: var(--input); border-radius: 8px; padding: 8px 10px; }
+
+  .admin-msg { display: none; }
+  body:not(.tech) .admin-msg { display: block; }
+  .mock-note { cursor: pointer; position: fixed; right: 16px; bottom: 16px; background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 12.5px; max-width: 300px; line-height: 1.45; }
+  .mock-note b { color: #ff7ab8; }
+  .toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.on { opacity: 1; }
+</style>
+</head>
+<body class="tech">
+
+<header class="topbar">
+  <div class="brand"><div class="brand-mark">T</div>Roomly Studio</div>
+  <div class="seg" role="tablist">
+    <button data-role="admin">Admin</button>
+    <button data-role="tech" class="on">Technician</button>
+  </div>
+  <div class="top-right">
+    <button class="btn sm">EN ▾</button>
+    <button class="btn sm">☀ DT Light</button>
+    <button class="btn sm">Participant site ↗</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <button class="nav dim"><span class="ico">▦</span>Events</button>
+    <div class="sep"></div>
+    <button class="nav dim"><span class="ico">✉</span>Questions inbox</button>
+    <button class="nav dim"><span class="ico">●</span>Live control</button>
+    <button class="nav dim"><span class="ico">▤</span>Agenda</button>
+    <button class="nav dim"><span class="ico">☺</span>Attendance</button>
+    <button class="nav dim"><span class="ico">▣</span>Publish &amp; QR</button>
+    <button class="nav dim"><span class="ico">↗</span>Insights</button>
+    <div class="sep"></div>
+    <button class="nav dim"><span class="ico">✎</span>Site builder</button>
+    <div class="group-label tech-only">TECHNICIAN ONLY 🔒</div>
+    <button class="nav tech-only" data-page="settings"><span class="ico">⚙</span>Technician settings</button>
+    <button class="nav tech-only on" data-page="code"><span class="ico">&lt;/&gt;</span>Site code</button>
+    <button class="nav tech-only" data-page="data"><span class="ico">{ }</span>Event data</button>
+    <button class="nav tech-only" data-page="source"><span class="ico">▤</span>App source</button>
+    <div class="event-pill">Selected event<b>TECH FORWARD 2027</b>Bratislava · 3 attendees</div>
+  </aside>
+
+  <main>
+    <div class="admin-msg">
+      <div class="head"><h1>Admin view</h1><p>The Technician pages are hidden. Switch to Technician in the top bar to see them.</p></div>
+    </div>
+
+    <!-- 1. Site code -->
+    <section class="page on" id="page-code">
+      <div class="head"><span class="badge">TECHNICIAN ONLY</span><h1>Site code</h1><p>The HTML and CSS of every participant tab. The same pages as Site Builder, edited as code.</p></div>
+      <div class="card">
+        <div class="bar" id="tabPills">
+          <button class="pill on" data-tab="home"><span class="dot orange"></span>Home</button>
+          <button class="pill" data-tab="agenda"><span class="dot green"></span>Agenda</button>
+          <button class="pill" data-tab="materials"><span class="dot"></span>Materials</button>
+          <button class="pill" data-tab="meals"><span class="dot"></span>Coupons</button>
+          <button class="pill" data-tab="ask"><span class="dot"></span>Ask AI</button>
+          <button class="pill" data-tab="settings"><span class="dot"></span>Settings</button>
+          <span class="grow"></span>
+          <span style="font-size:12px;color:var(--muted)"><span class="dot"></span> Standard &nbsp; <span class="dot green"></span> Published &nbsp; <span class="dot orange"></span> Unpublished changes</span>
+        </div>
+        <div class="split">
+          <div>
+            <div class="bar">
+              <button class="pill on" data-lang="html">HTML</button>
+              <button class="pill" data-lang="css">CSS</button>
+              <span class="grow"></span>
+              <span class="tag orange" id="codeState">Unpublished changes</span>
+            </div>
+            <textarea class="editor" id="codeEditor" spellcheck="false"></textarea>
+            <div class="actions">
+              <button class="btn sm" id="fmt">Format</button>
+              <button class="btn sm" id="copyCode">Copy</button>
+              <button class="btn sm" id="resetTab">Reset to standard</button>
+              <span class="grow"></span>
+              <span class="status ok" id="slotCheck">✓ Live parts kept: phase, slot agenda</span>
+              <button class="btn primary" id="publishTab">Publish Home</button>
+            </div>
+          </div>
+          <div class="stage">
+            <div class="phone">
+              <iframe id="preview" title="Phone preview"></iframe>
+              <div class="phone-tabs"><span class="on">Home</span><span>Agenda</span><span>Materials</span><span>Coupons</span><span>Ask AI</span></div>
+            </div>
+            <small>Preview updates as you type</small>
+          </div>
+        </div>
+        <div class="note">Publish and Reset work exactly like in Site Builder, and the tab keeps its state dot. If a <code>data-roomly-*</code> live part is removed, a warning shows before Publish.</div>
+      </div>
+    </section>
+
+    <!-- 2. Event data -->
+    <section class="page" id="page-data">
+      <div class="head"><span class="badge">TECHNICIAN ONLY</span><h1>Event data</h1><p>Everything the server stores about this event, section by section.</p></div>
+      <div class="card">
+        <div class="bar">
+          <input class="search" id="dataSearch" placeholder="Search: elena, Lunch, token…">
+          <span class="grow"></span>
+          <button class="btn sm">Download all (.json)</button>
+          <button class="btn sm">Upload</button>
+        </div>
+        <div class="two">
+          <div class="tree" id="dataTree"></div>
+          <div style="min-width:0">
+            <div class="bar"><b style="font-family:var(--mono);font-size:13px" id="dataTitle">attendees</b><span class="tag" id="dataCount">3 items</span><span class="grow"></span><span class="status ok" id="jsonStatus">✓ Valid JSON</span></div>
+            <textarea class="editor" id="dataEditor" spellcheck="false" style="min-height:400px"></textarea>
+            <div class="actions">
+              <button class="btn sm" id="undoData">Undo</button>
+              <span class="grow"></span>
+              <span style="font-size:12px;color:var(--muted)">Save writes an audit entry and pushes SSE: open phones update.</span>
+              <button class="btn primary" id="saveData">Save section</button>
+            </div>
+          </div>
+        </div>
+        <div class="note">Includes personal tokens and emails. Only the Technician sees this page.</div>
+      </div>
+    </section>
+
+    <!-- 3. App source -->
+    <section class="page" id="page-source">
+      <div class="head"><span class="badge">TECHNICIAN ONLY</span><h1>App source <span class="tag" style="vertical-align:middle">Read only</span></h1><p>The code of the participant app and the packages it uses.</p></div>
+      <div class="card">
+        <div class="bar">
+          <input class="search" id="srcSearch" placeholder="Find in file">
+          <span class="grow"></span>
+          <button class="btn sm" id="copyPath">Copy path</button>
+          <button class="btn sm">Copy file</button>
+          <button class="btn sm">Download as zip</button>
+        </div>
+        <div class="two">
+          <div class="tree" id="srcTree"></div>
+          <div style="min-width:0">
+            <div class="bar"><b style="font-family:var(--mono);font-size:12.5px" id="srcPath"></b><span class="grow"></span><span class="tag" id="srcLines"></span></div>
+            <pre class="viewer" id="srcView"></pre>
+          </div>
+        </div>
+        <div class="note">Served by the Studio dev server from the repo. <code>.env</code>, <code>node_modules</code> and <code>services/.data</code> are never shown. No editing here: code changes go through git.</div>
+      </div>
+    </section>
+
+    <!-- Settings (existing page) -->
+    <section class="page" id="page-settings">
+      <div class="head"><span class="badge">TECHNICIAN ONLY</span><h1>Technician settings</h1><p>The current Technician page, unchanged: phone access, integrations, audit log.</p></div>
+      <div class="card">
+        <div class="bar"><b>Open on a real phone</b><span class="grow"></span><span class="tag green">192.168.137.1 · Mobile hotspot</span></div>
+        <div class="grid-form">
+          <div><label>Custom domain</label><input value="techforward.roomly.events"></div>
+          <div><label>Server-side AI model</label><input value="deepseek-v4.1-flash"></div>
+          <div><label>Daily AI token budget</label><input value="200000"></div>
+          <div><label>Webhook / n8n endpoint</label><input placeholder="https://"></div>
+        </div>
+        <div class="actions"><span class="grow"></span><button class="btn primary">Save technical settings</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="mock-note" onclick="this.remove()" title="Click to hide"><b>Mockup.</b> Data is fake and nothing is saved. Switch Admin / Technician in the top bar; click the pages, tabs, data sections and files.</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const toast = (t) => { const el = document.getElementById('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 1600); };
+
+/* role + navigation */
+document.querySelectorAll('[data-role]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-role]').forEach(x => x.classList.toggle('on', x === b));
+  const tech = b.dataset.role === 'tech';
+  document.body.classList.toggle('tech', tech);
+  document.querySelectorAll('.page').forEach(p => p.style.display = tech ? '' : 'none');
+});
+document.querySelectorAll('[data-page]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-page]').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'page-' + b.dataset.page));
+  window.scrollTo(0, 0);
+});
+
+/* 1. site code */
+const pages = {
+  home: {
+    html: `<section data-roomly-name="Hero" class="rp-hero">
+  <div class="rp-badge">DEUTSCHE TELEKOM · ROOMLY</div>
+  <h1 class="rp-title">TECH FORWARD 2027</h1>
+  <div data-roomly-live="phase"></div>
+</section>
+
+<div data-roomly-slot="agenda"></div>
+
+<section data-roomly-name="Wi-Fi" class="rp-card">
+  <h2>Wi-Fi</h2>
+  <p>Network <b>DT-Guest</b> · password at the desk</p>
+</section>`,
+    css: `.rp-hero { background: #e20074; color: #fff; border-radius: 16px; padding: 16px; }
+.rp-badge { font-size: 10px; letter-spacing: .06em; opacity: .85; }
+.rp-title { margin: 6px 0 8px; font-size: 22px; }
+.rp-card { background: #fff; border: 1px solid #e3e3e3; border-radius: 14px; padding: 12px 14px; margin-top: 12px; }
+.rp-card h2 { margin: 0 0 4px; font-size: 15px; }`
+  },
+  agenda: {
+    html: `<section data-roomly-name="Today at a glance" class="rp-banner">
+  <b>Today at a glance</b>
+  <p>14 sessions · 5 rooms · lunch 12:00</p>
+</section>
+
+<div data-roomly-slot="agenda" style="--dt-magenta:#0f8a8a"></div>`,
+    css: `.rp-banner { background: #0f8a8a; color: #fff; border-radius: 14px; padding: 12px 14px; }
+.rp-banner p { margin: 4px 0 0; font-size: 13px; }`
+  }
+};
+['materials', 'meals', 'ask', 'settings'].forEach(t => pages[t] = { html: `<div class="rp-page">\n  <div data-roomly-slot="${t}"></div>\n</div>`, css: '' });
+let curTab = 'home', curLang = 'html';
+const ed = document.getElementById('codeEditor');
+const tabName = t => document.querySelector(`[data-tab="${t}"]`).textContent.trim();
+
+function renderPreview() {
+  const p = pages[curTab];
+  const slotCss = `[data-roomly-slot]{display:block;margin-top:12px;border:2px dashed #e20074;border-radius:12px;padding:22px 10px;text-align:center;color:#c00063;font:600 12px Figtree,sans-serif}
+[data-roomly-slot]::after{content:"LIVE · " attr(data-roomly-slot) " screen"}
+[data-roomly-live]::after{content:"● Live now";display:inline-block;background:rgba(255,255,255,.2);border-radius:99px;padding:2px 8px;font-size:11px}`;
+  document.getElementById('preview').srcdoc =
+    `<html><head><link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet"><style>body{margin:0;padding:14px 12px;font-family:Figtree,sans-serif;background:#f4f4f4;color:#191919}${slotCss}${p.css}</style></head><body>${p.html}</body></html>`;
+  const live = [...p.html.matchAll(/data-roomly-(slot|live)="([^"]+)"/g)].map(m => (m[1] === 'slot' ? 'slot ' : '') + m[2]);
+  const check = document.getElementById('slotCheck');
+  const lost = curTab === 'home' && !/data-roomly-slot="agenda"/.test(p.html);
+  check.className = 'status ' + (lost ? 'bad' : 'ok');
+  check.textContent = lost ? '⚠ Live part removed: slot agenda' : (live.length ? '✓ Live parts kept: ' + live.join(', ') : 'No live parts');
+}
+function loadEditor() { ed.value = pages[curTab][curLang]; renderPreview(); }
+function setState(kind) {
+  const s = document.getElementById('codeState'), dot = document.querySelector(`[data-tab="${curTab}"] .dot`);
+  const map = { dirty: ['orange', 'Unpublished changes'], pub: ['green', 'Published'], std: ['', 'Standard'] };
+  s.className = 'tag ' + map[kind][0]; s.textContent = map[kind][1]; dot.className = 'dot ' + map[kind][0];
+}
+ed.oninput = () => { pages[curTab][curLang] = ed.value; renderPreview(); setState('dirty'); };
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === b));
+  curTab = b.dataset.tab;
+  document.getElementById('publishTab').textContent = 'Publish ' + tabName(curTab);
+  const d = b.querySelector('.dot').className;
+  const s = document.getElementById('codeState');
+  s.className = 'tag ' + (d.includes('orange') ? 'orange' : d.includes('green') ? 'green' : '');
+  s.textContent = d.includes('orange') ? 'Unpublished changes' : d.includes('green') ? 'Published' : 'Standard';
+  loadEditor();
+});
+document.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-lang]').forEach(x => x.classList.toggle('on', x === b));
+  curLang = b.dataset.lang; loadEditor();
+});
+document.getElementById('publishTab').onclick = () => { setState('pub'); toast(tabName(curTab) + ' published'); };
+document.getElementById('resetTab').onclick = () => {
+  pages[curTab] = { html: `<div class="rp-page">\n  <div data-roomly-slot="${curTab}"></div>\n</div>`, css: '' };
+  if (curTab === 'home') pages.home.html = '<!-- Standard Home: the event blocks -->\n<div data-roomly-slot="agenda"></div>';
+  loadEditor(); setState('std'); toast('Back to the standard screen');
+};
+document.getElementById('fmt').onclick = () => toast('Formatted');
+document.getElementById('copyCode').onclick = () => { navigator.clipboard?.writeText(ed.value); toast('Copied'); };
+loadEditor();
+
+/* 2. event data */
+const data = {
+  event: { id: 'evt_techforward', slug: 'tech-forward-2027', title: 'TECH FORWARD 2027', code: 'TF27', city: 'Bratislava', languages: ['sk', 'en', 'de'], theme: { mode: 'light' } },
+  sessions: [
+    { id: 's1', title: 'Opening keynote', room: 'Main hall', start: '09:00', end: '09:45', status: 'done' },
+    { id: 's2', title: 'AI in the network', room: 'Room B', start: '10:00', end: '10:40', status: 'live' }
+  ],
+  rooms: [{ id: 'r1', name: 'Main hall', capacity: 400 }, { id: 'r2', name: 'Room B', capacity: 80 }],
+  attendees: [
+    { id: 'a1', name: 'Elena Kováčová', email: 'elena.kovacova@telekom.sk', diet: 'Vegetarian', personalToken: 'tk_9f2c81', checkedIn: true },
+    { id: 'a2', name: 'Lukas Schneider', email: 'lukas.schneider@t-systems.de', diet: null, personalToken: 'tk_41ab07', checkedIn: true },
+    { id: 'a3', name: 'Sofia Novak', email: 'sofia.novak@partner-tech.eu', diet: null, personalToken: 'tk_c3de55', checkedIn: false }
+  ],
+  meals: [
+    { id: 'm1', name: { en: 'Breakfast', sk: 'Raňajky', de: 'Frühstück' }, startTime: '08:15', endTime: '09:30', perPerson: 1, audience: 'all' },
+    { id: 'm2', name: { en: 'Lunch', sk: 'Obed', de: 'Mittagessen' }, startTime: '12:00', endTime: '13:00', perPerson: 1, audience: 'all' }
+  ],
+  mealRedemptions: [{ id: 'x1', attendeeId: 'a1', mealId: 'm1', redeemedAt: '08:31', by: 'Desk 1' }],
+  questions: [{ id: 'q1', text: 'Where is Room B?', status: 'open', from: 'Lukas Schneider' }],
+  materials: [{ id: 'mt1', title: 'Keynote slides', url: '/files/keynote.pdf' }],
+  blocks: [{ kind: 'hero' }, { kind: 'wifi' }, { kind: 'announcements' }],
+  sitePages: { agenda: { updatedAt: '2026-11-29T10:12:00Z', html: '…', css: '…' } },
+  technician: { customDomain: 'techforward.roomly.events', aiModel: 'deepseek-v4.1-flash', dailyAiTokenLimit: 200000 },
+  auditLog: [{ actor: 'Studio', role: 'admin', action: 'Delayed "AI in the network" by 10 min', timestamp: '09:52' }]
+};
+let curSec = 'attendees', lastSaved = {};
+const tree = document.getElementById('dataTree'), dEd = document.getElementById('dataEditor');
+const count = v => Array.isArray(v) ? v.length : Object.keys(v).length;
+function drawTree(filter = '') {
+  tree.innerHTML = '';
+  Object.keys(data).forEach(k => {
+    const hit = !filter || JSON.stringify(data[k]).toLowerCase().includes(filter);
+    if (!hit) return;
+    const b = document.createElement('button');
+    b.className = k === curSec ? 'on' : '';
+    b.innerHTML = `<span>${k}</span><span class="tag">${count(data[k])}</span>`;
+    b.onclick = () => { curSec = k; showSec(); drawTree(filter); };
+    tree.appendChild(b);
+  });
+}
+function showSec() {
+  dEd.value = JSON.stringify(data[curSec], null, 2);
+  lastSaved[curSec] ??= dEd.value;
+  document.getElementById('dataTitle').textContent = curSec;
+  document.getElementById('dataCount').textContent = count(data[curSec]) + (Array.isArray(data[curSec]) ? ' items' : ' fields');
+  validate();
+}
+function validate() {
+  const st = document.getElementById('jsonStatus');
+  try { JSON.parse(dEd.value); st.className = 'status ok'; st.textContent = '✓ Valid JSON'; return true; }
+  catch (e) { st.className = 'status bad'; st.textContent = '✕ ' + e.message.replace(/^JSON\.parse: /, ''); return false; }
+}
+dEd.oninput = validate;
+document.getElementById('dataSearch').oninput = e => drawTree(e.target.value.trim().toLowerCase());
+document.getElementById('saveData').onclick = () => {
+  if (!validate()) return toast('Fix the JSON first');
+  data[curSec] = JSON.parse(dEd.value); lastSaved[curSec] = dEd.value; drawTree(); showSec(); toast(curSec + ' saved · phones updated');
+};
+document.getElementById('undoData').onclick = () => { dEd.value = lastSaved[curSec]; validate(); };
+drawTree(); showSec();
+
+/* 3. app source */
+const files = {
+  'apps/participant/src': {
+    'App.tsx': `import React from 'react';
+import { BlockListRenderer } from '@eventscape/blocks';
+import { AgendaView } from './AgendaView';
+import { MealsView } from './MealsView';
+import { CustomPage } from './CustomPage';
+
+export function App() {
+  const [tab, setTab] = React.useState<SiteTab>('home');
+  const snapshot = useEventSnapshot();
+  const page = snapshot?.sitePages?.[tab];
+
+  return (
+    <div className="pp-root">
+      <Header snapshot={snapshot} />
+      <main>{page ? <CustomPage page={page} slots={slots} /> : slots[tab]}</main>
+      <TabBar tab={tab} onChange={setTab} />
+    </div>
+  );
+}`,
+    'MealsView.tsx': `import React from 'react';
+import { findMe } from './session';
+import { mealAllowance } from '@eventscape/api-client';
+
+export function MealsView({ snapshot, user }) {
+  const me = findMe(snapshot, user);
+  if (!user) return <SignInCard />;
+  if (!me) return <Empty text="You have no coupons" />;
+
+  const meals = mealsOf(snapshot).filter((m) => mealAllowance(m, me.id) > 0);
+  const qr = \`ROOMLY:\${snapshot.event.id}:\${me.personalToken}\`;
+
+  return (
+    <div className="pp-meal">
+      <QrCode value={qr} />
+      {meals.map((m) => <CouponRow key={m.id} meal={m} me={me} />)}
+    </div>
+  );
+}`,
+    'AgendaView.tsx': `export function AgendaView({ snapshot }) {
+  const [view, setView] = React.useState<'time' | 'room'>('time');
+  // sessions grouped by time or by room, live status from SSE
+  ...
+}`,
+    'participant.css': `.pp-header { height: 58px; display: flex; align-items: center; gap: 10px; }
+.pp-phone-scroll { overflow-y: auto; height: 100%; }
+.pp-meal { display: grid; gap: 12px; }`
+  },
+  'packages/blocks/src': { 'index.tsx': `export const REMOVED_BLOCK_KINDS = new Set(['now_next', 'agenda', 'travel_international']);
+export function BlockListRenderer({ blocks }) { ... }` },
+  'packages/ui/src': { 'theme.css': `:root {
+  --dt-magenta: #e20074;
+  --dt-magenta-light: #c00063;
+  --dt-bg: #f4f4f4;
+  --dt-text: #191919;
+}` },
+  'packages/types/src': { 'index.ts': `export type SiteTab = 'home' | 'agenda' | 'materials' | 'meals' | 'ask' | 'settings';
+export interface SitePage { html: string; css: string; fonts: string[]; updatedAt: string; }` },
+  'services/dev-api/src': { 'server.mjs': `// zero-dependency REST + SSE API
+// PUT /api/events/:id/site-pages/:tab
+// POST /api/events/:id/meals/redeem
+...` }
+};
+let curFile = 'apps/participant/src/MealsView.tsx';
+const sTree = document.getElementById('srcTree'), sView = document.getElementById('srcView');
+function drawSrc() {
+  sTree.innerHTML = '';
+  Object.entries(files).forEach(([dir, fs]) => {
+    const d = document.createElement('div'); d.className = 'dir'; d.textContent = '▾ ' + dir; sTree.appendChild(d);
+    Object.keys(fs).forEach(f => {
+      const b = document.createElement('button'); const p = dir + '/' + f;
+      b.className = 'file' + (p === curFile ? ' on' : ''); b.textContent = f;
+      b.onclick = () => { curFile = p; drawSrc(); showFile(); };
+      sTree.appendChild(b);
+    });
+  });
+}
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function showFile() {
+  const i = curFile.lastIndexOf('/'); const text = files[curFile.slice(0, i)][curFile.slice(i + 1)];
+  const q = document.getElementById('srcSearch').value.trim();
+  const lines = text.split('\n');
+  sView.innerHTML = lines.map((l, n) => {
+    let h = esc(l);
+    if (q) h = h.split(esc(q)).join('<mark>' + esc(q) + '</mark>');
+    return `<span class="l" data-n="${n + 1}">${h || ' '}</span>`;
+  }).join('');
+  document.getElementById('srcPath').textContent = curFile;
+  document.getElementById('srcLines').textContent = lines.length + ' lines';
+}
+document.getElementById('srcSearch').oninput = showFile;
+document.getElementById('copyPath').onclick = () => { navigator.clipboard?.writeText(curFile); toast('Path copied'); };
+drawSrc(); showFile();
+</script>
+</body>
+</html>

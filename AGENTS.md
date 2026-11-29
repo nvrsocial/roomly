@@ -114,6 +114,7 @@ The old block-list Site Builder (forms per block) is gone. Studio → Site Build
 ## 7. Next steps
 
 1. Ask the user whether to commit the branch `restyle-light-ux`.
-2. Not checked yet: coupons (Studio setup + scanner, participant Coupons tab and demo sign-in, see 4b), Studio on narrow screens, the New Event wizard, the Technician page in the new look.
+2. **Technician access (planned, mockup only):** user wants the Technician to see more than the Admin. Chosen: "Site code" (HTML/CSS of every participant tab, edit + Publish), "Event data" (whole event JSON by section, search, edit + Save with audit + SSE), "App source" (read-only participant app + packages files via the Studio dev server, no `.env`/`node_modules`/`.data`). Clickable mockup: `mockups/technician-access.html`. Waiting for the user's approval before coding. Note: roles have no login yet, so anyone can switch to Technician.
+3. Not checked yet: coupons (Studio setup + scanner, participant Coupons tab and demo sign-in, see 4b), Studio on narrow screens, the New Event wizard, the Technician page in the new look.
 3. GUIDE.md still describes the old numbered menu (1–8); update it when the new layout is accepted.
 4. Keep this file updated: status, decisions, gotchas.
