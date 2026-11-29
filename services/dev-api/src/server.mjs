@@ -1319,7 +1319,7 @@ async function designEventWithLlm(snap, { prompt, selectedBlockId, draft, lang }
     `you may restyle them, reorder, hide/show them and edit their existing text fields, but you NEVER add new blocks, change ` +
     `a block's kind or invent data (times, rooms, Wi-Fi codes).\n` +
     `Reply ONLY with one JSON object:\n` +
-    `{"summary": string (one short sentence, the organizer's language), "changes": string[] (2-6 short bullets),` +
+    `{"summary": string (one short sentence, in the SAME language as the REQUEST), "changes": string[] (2-6 short bullets, same language as the REQUEST),` +
     ` "designTokens"?: {"--token": "value" | ""}, "designFont"?: string (Google Fonts family or "" to reset),` +
     ` "customCss"?: string (the COMPLETE event CSS — it replaces the previous one; keep rules you still need),` +
     ` "coverImageQuery"?: string (short English photo search, e.g. "green tree frog", for the event header background; "none" removes it),` +
