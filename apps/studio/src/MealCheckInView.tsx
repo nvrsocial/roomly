@@ -1,0 +1,402 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { EventSnapshot, MealScanResult } from '@eventscape/types';
+import { eventscapeApi, mealRedemptionsOf, mealsOf } from '@eventscape/api-client';
+import { useI18n } from '@eventscape/i18n';
+import { Badge, Button, Icon, Segmented } from '@eventscape/ui';
+
+// The browser's own QR reader (Chrome, Edge, Android). Not in TypeScript's DOM types yet.
+interface DetectedCode {
+  rawValue: string;
+}
+interface QrDetector {
+  detect(source: CanvasImageSource): Promise<DetectedCode[]>;
+}
+type QrDetectorCtor = new (options: { formats: string[] }) => QrDetector;
+
+function getQrDetectorCtor(): QrDetectorCtor | null {
+  return (window as unknown as { BarcodeDetector?: QrDetectorCtor }).BarcodeDetector ?? null;
+}
+
+type CameraState = 'off' | 'starting' | 'on' | 'error';
+type ListFilter = 'all' | 'waiting' | 'collected';
+
+/** The same QR stays in front of the camera for a while: it scans again only after it was out of view this long. */
+const SAME_CODE_PAUSE_MS = 4000;
+const SCAN_EVERY_MS = 300;
+
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** The meal that is being served now, else the next one today, else the last one. */
+function pickCurrentMeal(meals: ReturnType<typeof mealsOf>): string {
+  const now = new Date().toTimeString().slice(0, 5);
+  const serving = meals.find((m) => m.startTime <= now && now <= m.endTime);
+  if (serving) return serving.id;
+  const next = meals.find((m) => m.startTime > now);
+  return (next ?? meals[meals.length - 1])?.id ?? '';
+}
+
+/** Short sound so the food counter knows the result without looking: high = OK, low = stop. */
+function beep(ok: boolean) {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = ok ? 880 : 220;
+    gain.gain.value = 0.08;
+    osc.connect(gain).connect(ctx.destination);
+    osc.onended = () => void ctx.close();
+    osc.start();
+    osc.stop(ctx.currentTime + (ok ? 0.12 : 0.35));
+  } catch {
+    // no sound, the card still shows the result
+  }
+}
+
+/**
+ * Live Control → Meal check-in. The organizer scans the participant's meal pass QR
+ * (Meals tab on the participant site). One meal per person per meal slot; the list below
+ * shows who has collected it, and the participant sees "Collected" on their pass right away.
+ */
+export function MealCheckInView({
+  snapshot,
+  onUpdated,
+}: {
+  snapshot: EventSnapshot;
+  onUpdated: (snap: EventSnapshot) => void;
+}) {
+  const { loc } = useI18n();
+  const meals = mealsOf(snapshot);
+  const redemptions = mealRedemptionsOf(snapshot);
+  const [mealId, setMealId] = useState(() => pickCurrentMeal(meals));
+  const meal = meals.find((m) => m.id === mealId) ?? meals[0];
+
+  const [result, setResult] = useState<MealScanResult | null>(null);
+  const [scanNo, setScanNo] = useState(0);
+  const [camera, setCamera] = useState<CameraState>('off');
+  const [cameraError, setCameraError] = useState('');
+  const [serverError, setServerError] = useState('');
+  const [manualCode, setManualCode] = useState('');
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<ListFilter>('all');
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const busyRef = useRef(false);
+  const lastCodeRef = useRef({ code: '', at: 0 });
+  const mealIdRef = useRef(meal?.id ?? '');
+  mealIdRef.current = meal?.id ?? '';
+
+  const detectorCtor = useMemo(getQrDetectorCtor, []);
+
+  const redeem = useCallback(
+    async (payload: { code?: string; attendeeId?: string }) => {
+      if (busyRef.current || !mealIdRef.current) return;
+      busyRef.current = true;
+      try {
+        const res = await eventscapeApi.redeemMeal(snapshot.event.id, { ...payload, mealId: mealIdRef.current, by: 'Food counter' });
+        onUpdated(res.snapshot);
+        setServerError('');
+        setResult(res);
+        setScanNo((n) => n + 1);
+        beep(res.result === 'ok');
+      } catch {
+        setResult(null);
+        setServerError('The server did not answer. Check that the dev API is running and scan again.');
+        beep(false);
+      } finally {
+        busyRef.current = false;
+      }
+    },
+    [snapshot.event.id, onUpdated]
+  );
+
+  const stopCamera = useCallback(() => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCamera('off');
+  }, []);
+
+  const startCamera = async () => {
+    setCameraError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCamera('error');
+      setCameraError('This page has no camera access. Open the Studio on localhost or over https.');
+      return;
+    }
+    setCamera('starting');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (video) {
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+      }
+      setCamera('on');
+    } catch (err) {
+      setCamera('error');
+      const name = err instanceof DOMException ? err.name : '';
+      setCameraError(
+        name === 'NotAllowedError'
+          ? 'Camera permission was denied. Allow the camera in the browser address bar and try again.'
+          : name === 'NotFoundError'
+            ? 'No camera found on this device.'
+            : 'The camera could not start. Close other apps that use it and try again.'
+      );
+    }
+  };
+
+  // Stop the camera when the organizer leaves this page.
+  useEffect(() => stopCamera, [stopCamera]);
+
+  // Read the video a few times per second while the camera is on.
+  useEffect(() => {
+    if (camera !== 'on' || !detectorCtor) return;
+    let detector: QrDetector;
+    try {
+      detector = new detectorCtor({ formats: ['qr_code'] });
+    } catch {
+      setCameraError('This browser cannot read QR codes from the camera. Use Chrome or Edge, or type the code below.');
+      return;
+    }
+    let stopped = false;
+    let detecting = false;
+    const timer = setInterval(async () => {
+      const video = videoRef.current;
+      if (stopped || detecting || busyRef.current || !video || video.readyState < 2) return;
+      detecting = true;
+      try {
+        const codes = await detector.detect(video);
+        const code = codes[0]?.rawValue?.trim();
+        if (!code || stopped) return;
+        const now = Date.now();
+        const last = lastCodeRef.current;
+        // Still the same pass in front of the camera: keep the pause going instead of showing "already collected".
+        if (code === last.code && now - last.at < SAME_CODE_PAUSE_MS) {
+          last.at = now;
+          return;
+        }
+        lastCodeRef.current = { code, at: now };
+        await redeem({ code });
+      } catch {
+        // a frame that could not be read; try the next one
+      } finally {
+        detecting = false;
+      }
+    }, SCAN_EVERY_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [camera, detectorCtor, redeem]);
+
+  const changeMeal = (id: string) => {
+    setMealId(id);
+    setResult(null);
+    lastCodeRef.current = { code: '', at: 0 };
+  };
+
+  const submitManual = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = manualCode.trim();
+    if (!code) return;
+    await redeem({ code });
+    setManualCode('');
+  };
+
+  const undo = async (redemptionId: string) => {
+    onUpdated(await eventscapeApi.undoMealRedemption(snapshot.event.id, redemptionId));
+    setResult((r) => (r?.redemption?.id === redemptionId ? null : r));
+    lastCodeRef.current = { code: '', at: 0 };
+  };
+
+  // Who has this meal already
+  const byAttendee = new Map(redemptions.filter((r) => r.mealId === meal?.id).map((r) => [r.attendeeId, r]));
+  const eligible = snapshot.attendees.filter((a) => a.status !== 'cancelled');
+  const collected = eligible.filter((a) => byAttendee.has(a.id)).length;
+  const pct = eligible.length ? Math.round((collected / eligible.length) * 100) : 0;
+
+  const query = search.trim().toLowerCase();
+  const rows = [...snapshot.attendees]
+    .filter((a) => !query || a.name.toLowerCase().includes(query) || a.email.toLowerCase().includes(query) || a.company.toLowerCase().includes(query))
+    .filter((a) => (filter === 'all' ? true : filter === 'collected' ? byAttendee.has(a.id) : !byAttendee.has(a.id)))
+    .sort((a, b) => Number(byAttendee.has(a.id)) - Number(byAttendee.has(b.id)) || a.name.localeCompare(b.name));
+
+  if (!meal) {
+    return <p className="es-muted">This event has no meals set up.</p>;
+  }
+
+  return (
+    <div className="es-page">
+      <div className="es-toolbar">
+        <Segmented<string>
+          label="Meal"
+          value={meal.id}
+          options={meals.map((m): [string, string] => [m.id, `${loc(m.name)} · ${m.startTime}–${m.endTime}`])}
+          onChange={changeMeal}
+        />
+        <div className="es-meal-progress" aria-label={`${collected} of ${eligible.length} collected`}>
+          <span><b>{collected}</b> / {eligible.length} collected</span>
+          <span className="es-meal-bar"><span style={{ width: `${pct}%` }} /></span>
+        </div>
+      </div>
+
+      <div className="es-meal-grid">
+        {/* Scanner */}
+        <section className="es-panel es-meal-scan">
+          <h2><Icon name="qr" /> Scan meal pass</h2>
+          <div className={`es-scanner ${camera === 'on' ? 'is-on' : ''}`}>
+            <video ref={videoRef} muted playsInline aria-label="Camera preview" />
+            {camera === 'on' ? (
+              <>
+                <span className="es-scanner-frame" aria-hidden="true" />
+                <span className="es-scanner-line" aria-hidden="true" />
+              </>
+            ) : (
+              <div className="es-scanner-idle">
+                <Icon name="camera" />
+                {detectorCtor ? (
+                  <>
+                    <p>Point the camera at the QR on the participant's Meals tab. Each person gets one {loc(meal.name).toLowerCase()}.</p>
+                    <Button onClick={startCamera} disabled={camera === 'starting'}>
+                      <Icon name="camera" /> {camera === 'starting' ? 'Starting…' : 'Start camera'}
+                    </Button>
+                  </>
+                ) : (
+                  <p>This browser cannot read QR codes from the camera. Use Chrome or Edge, or type the code below.</p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {camera === 'on' ? (
+            <div className="es-meal-scan-bar">
+              <span className="es-muted"><span className="es-live-dot" /> Scanning for {loc(meal.name).toLowerCase()}</span>
+              <Button size="sm" variant="ghost" onClick={stopCamera}>Stop camera</Button>
+            </div>
+          ) : null}
+          {cameraError ? <p className="es-meal-error" role="alert">{cameraError}</p> : null}
+          {serverError ? <p className="es-meal-error" role="alert">{serverError}</p> : null}
+
+          {result ? <ScanResultCard key={scanNo} result={result} mealName={loc(meal.name)} onUndo={undo} /> : null}
+
+          <form onSubmit={submitManual} className="es-meal-manual">
+            <input
+              className="es-input"
+              value={manualCode}
+              onChange={(e) => setManualCode(e.target.value)}
+              placeholder="No camera? Type the pass code or email"
+              aria-label="Pass code or email"
+            />
+            <Button type="submit" variant="secondary" disabled={!manualCode.trim()}>Check</Button>
+          </form>
+        </section>
+
+        {/* Everyone and their status for this meal */}
+        <section className="es-meal-list">
+          <div className="es-meal-list-head">
+            <input
+              className="es-input"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, email or company"
+              aria-label="Search attendees"
+            />
+            <Segmented<ListFilter>
+              label="Show"
+              value={filter}
+              options={[['all', 'All'], ['waiting', 'Not yet'], ['collected', 'Collected']]}
+              onChange={setFilter}
+            />
+          </div>
+
+          {snapshot.attendees.length === 0 ? (
+            <p className="es-muted">No attendees yet. Import them in Attendance; each one gets a meal pass on the participant site.</p>
+          ) : rows.length === 0 ? (
+            <p className="es-muted">Nobody matches.</p>
+          ) : (
+            <div className="es-list">
+              {rows.map((a) => {
+                const got = byAttendee.get(a.id);
+                const diet = a.diet && a.diet.toLowerCase() !== 'none' ? a.diet : '';
+                return (
+                  <div key={a.id} className={`es-row es-meal-row ${got ? 'is-collected' : ''}`}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="es-row-title">{a.name}</div>
+                      <div className="es-row-sub">
+                        {a.company}
+                        {diet ? <> · <span className="es-meal-diet">{diet}</span></> : null}
+                      </div>
+                    </div>
+                    {a.status === 'cancelled' ? (
+                      <Badge tone="danger">Cancelled</Badge>
+                    ) : got ? (
+                      <Badge tone="live"><Icon name="check" /> {hhmm(got.redeemedAt)}</Badge>
+                    ) : (
+                      <Badge tone="neutral">Not yet</Badge>
+                    )}
+                    <div className="es-row-actions">
+                      {got ? (
+                        <Button size="sm" variant="ghost" onClick={() => undo(got.id)}>Undo</Button>
+                      ) : (
+                        <Button size="sm" variant="secondary" disabled={a.status === 'cancelled'} onClick={() => redeem({ attendeeId: a.id })}>
+                          Hand out
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** Big, colour-coded answer for the person at the food counter. */
+function ScanResultCard({
+  result,
+  mealName,
+  onUndo,
+}: {
+  result: MealScanResult;
+  mealName: string;
+  onUndo: (redemptionId: string) => void;
+}) {
+  const name = result.attendee?.name;
+  const diet = result.attendee?.diet && result.attendee.diet.toLowerCase() !== 'none' ? result.attendee.diet : '';
+  const meal = mealName.toLowerCase();
+
+  const view: { tone: 'ok' | 'stop' | 'warn'; icon: string; title: string; line: string } =
+    result.result === 'ok'
+      ? { tone: 'ok', icon: 'check', title: name ?? 'OK', line: `Hand out ${meal} · ${result.redemption ? hhmm(result.redemption.redeemedAt) : ''}` }
+      : result.result === 'already'
+        ? { tone: 'stop', icon: 'x', title: name ?? 'Already collected', line: `Already took ${meal}${result.previous ? ` at ${hhmm(result.previous.redeemedAt)}` : ''}. Do not hand out again.` }
+        : result.result === 'cancelled'
+          ? { tone: 'stop', icon: 'x', title: name ?? 'Cancelled', line: 'This registration was cancelled.' }
+          : result.result === 'wrong_event'
+            ? { tone: 'warn', icon: 'info', title: 'Pass for another event', line: `This pass belongs to ${result.otherEventTitle ?? 'another event'}.` }
+            : result.result === 'unknown_meal'
+              ? { tone: 'warn', icon: 'info', title: 'Pick a meal', line: 'Choose the meal you are serving above.' }
+              : { tone: 'stop', icon: 'x', title: 'Unknown pass', line: 'This code is not in the attendee list of this event.' };
+
+  return (
+    <div className={`es-scan-result is-${view.tone}`} role="status" aria-live="polite">
+      <span className="es-scan-result-icon"><Icon name={view.icon} /></span>
+      <div style={{ minWidth: 0 }}>
+        <div className="es-scan-result-title">{view.title}</div>
+        <div className="es-scan-result-line">{view.line}</div>
+        {diet && result.result === 'ok' ? <div className="es-scan-result-diet">Diet: {diet}</div> : null}
+      </div>
+      {result.result === 'ok' && result.redemption ? (
+        <Button size="sm" variant="ghost" onClick={() => onUndo(result.redemption!.id)}>Undo</Button>
+      ) : null}
+    </div>
+  );
+}

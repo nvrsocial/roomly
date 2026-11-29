@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { EventSnapshot, Language, Session, ThemeMode } from '@eventscape/types';
+import type { EventSnapshot, Language, LiveStreamPayload, Session, ThemeMode } from '@eventscape/types';
 import { eventscapeApi, useEventStream } from '@eventscape/api-client';
-import { I18nProvider, useI18n } from '@eventscape/i18n';
+import { I18nProvider, translate, useI18n } from '@eventscape/i18n';
 import {
   Badge,
   Button,
@@ -18,8 +18,9 @@ import { MaterialsView } from './MaterialsView';
 import { AskAiView } from './AskAiView';
 import { SessionDetailModal } from './SessionDetailModal';
 import { PhoneStage } from './PhoneStage';
+import { MealsView, readMealPassOwner, saveMealPassOwner } from './MealsView';
 
-type Tab = 'home' | 'agenda' | 'materials' | 'ask' | 'settings';
+type Tab = 'home' | 'agenda' | 'materials' | 'meals' | 'ask' | 'settings';
 
 /** Outline Wi-Fi glyph for the header button (an emoji would change size per platform). */
 function WifiIcon() {
@@ -121,6 +122,7 @@ function ParticipantShell({
     { id: 'home', label: t('navHome'), icon: '◈' },
     { id: 'agenda', label: t('navAgenda'), icon: '◷' },
     { id: 'materials', label: t('navMaterials'), icon: '◫' },
+    { id: 'meals', label: t('navMeals'), icon: '▣' },
     { id: 'ask', label: t('navAsk'), icon: '✦' },
     { id: 'settings', label: t('navSettings'), icon: '⚙' },
   ];
@@ -251,6 +253,8 @@ function ParticipantShell({
 
         {tab === 'materials' ? <MaterialsView snapshot={activeSnapshot} /> : null}
 
+        {tab === 'meals' ? <MealsView key={activeSnapshot.event.id} snapshot={activeSnapshot} /> : null}
+
         {tab === 'ask' ? <AskAiView snapshot={activeSnapshot} /> : null}
 
         {tab === 'settings' ? (
@@ -335,7 +339,7 @@ function ParticipantShell({
             maxWidth: 980,
             margin: '0 auto',
             display: 'grid',
-            gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+            gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))`,
           }}
         >
           {navItems.map((item) => {
@@ -347,7 +351,7 @@ function ParticipantShell({
                 style={{
                   border: 'none',
                   background: 'transparent',
-                  padding: '10px 4px',
+                  padding: '10px 2px',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
@@ -360,7 +364,8 @@ function ParticipantShell({
                 }}
               >
                 <span style={{ fontSize: '1.05rem', lineHeight: 1 }}>{item.icon}</span>
-                <span>{item.label}</span>
+                {/* One line only: the Ask AI input sits right above the bar and expects its height */}
+                <span style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
               </button>
             );
           })}
@@ -414,31 +419,51 @@ export function App() {
     const paramEvent = params.get('event');
     const paramCode = params.get('code');
     const paramRoom = params.get('room');
+    // ?me=<personalToken>: the attendee's personal link opens their meal pass
+    const paramMe = params.get('me');
     if (paramRoom) {
       setInitialRoomId(paramRoom);
       setInitialTab('agenda');
     }
+    let match: EventSnapshot | undefined;
     if (paramEvent) {
-      const match = events.find((e) => e.event.id === paramEvent);
-      if (match) {
-        setActiveEventId(match.event.id);
-        setEntered(true);
-      }
+      match = events.find((e) => e.event.id === paramEvent);
     } else if (paramCode) {
-      const match = events.find(
+      match = events.find(
         (e) => e.event.accessCode.toUpperCase() === paramCode.toUpperCase()
       );
-      if (match) {
-        setActiveEventId(match.event.id);
-        setEntered(true);
+    }
+    if (paramMe) {
+      const owner = (match ? [match] : events)
+        .flatMap((e) => e.attendees)
+        .find((a) => a.personalToken === paramMe);
+      if (owner) {
+        match = match ?? events.find((e) => e.event.id === owner.eventId);
+        saveMealPassOwner(owner.eventId, owner.id);
+        setInitialTab('meals');
       }
+    }
+    if (match) {
+      setActiveEventId(match.event.id);
+      setEntered(true);
     }
   }, [events]);
 
   const activeSnapshot =
     events.find((e) => e.event.id === activeEventId) || events[0];
 
-  const handleStreamEvent = useCallback((evt: { type: string }) => {
+  const langRef = useRef(lang);
+  langRef.current = lang;
+
+  const handleStreamEvent = useCallback((evt: LiveStreamPayload) => {
+    // A meal scan is news only on the phone whose pass was scanned.
+    if (evt.type === 'meal_redeemed') {
+      const data = (evt.data || {}) as { attendeeId?: string; undone?: boolean };
+      if (data.undone || !data.attendeeId || data.attendeeId !== readMealPassOwner(evt.eventId)) return;
+      setLiveToast(`✓ ${translate(langRef.current, 'mealCollectedToast')}`);
+      setTimeout(() => setLiveToast(null), 5000);
+      return;
+    }
     const map: Record<string, string> = {
       session_updated: '⚡ Schedule updated live by organizers',
       announcement_added: '📢 New organizer announcement posted',

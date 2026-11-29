@@ -13,6 +13,9 @@ import type {
   ImportPreviewRow,
   Language,
   LiveStreamPayload,
+  MealRedemption,
+  MealScanResult,
+  MealSlot,
   Session,
   SiteBlock,
   TechnicianSettings,
@@ -24,6 +27,25 @@ import { buildStarterSessions, buildTemplateBlocks } from './templates';
 export { COMPANY_VENUES, createInitialSnapshots, buildStarterSessions, buildTemplateBlocks };
 
 const STORAGE_KEY = 'eventscape_fallback_store_v1';
+
+/** Meals of an event that has none saved yet. Keep in sync with DEFAULT_MEALS in services/dev-api. */
+export const DEFAULT_MEALS: MealSlot[] = [
+  { id: 'meal-breakfast', name: { en: 'Breakfast', sk: 'Raňajky', de: 'Frühstück' }, startTime: '08:00', endTime: '10:00' },
+  { id: 'meal-lunch', name: { en: 'Lunch', sk: 'Obed', de: 'Mittagessen' }, startTime: '12:00', endTime: '13:30' },
+];
+
+export function mealsOf(snapshot: EventSnapshot): MealSlot[] {
+  return snapshot.meals && snapshot.meals.length > 0 ? snapshot.meals : DEFAULT_MEALS;
+}
+
+export function mealRedemptionsOf(snapshot: EventSnapshot): MealRedemption[] {
+  return snapshot.mealRedemptions || [];
+}
+
+/** Text inside the participant's meal pass QR. The Studio scanner sends it to the API as it is. */
+export function mealPassCode(eventId: string, personalToken: string): string {
+  return `ROOMLY:${eventId}:${personalToken}`;
+}
 
 function loadFallback(): EventSnapshot[] {
   try {
@@ -661,6 +683,27 @@ export const eventscapeApi = {
 
   async deleteMaterial(eventId: string, materialId: string): Promise<EventSnapshot> {
     return apiFetch<EventSnapshot>(`/api/events/${eventId}/materials/${materialId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  /**
+   * Food counter: give one meal to one attendee. Pass the scanned QR text (or a typed token / email)
+   * as `code`, or an `attendeeId` picked from the list. Every outcome comes back with status 200.
+   */
+  async redeemMeal(
+    eventId: string,
+    payload: { mealId: string; code?: string; attendeeId?: string; by?: string }
+  ): Promise<MealScanResult> {
+    return apiFetch<MealScanResult>(`/api/events/${eventId}/meals/redeem`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Take back a meal given by mistake. */
+  async undoMealRedemption(eventId: string, redemptionId: string): Promise<EventSnapshot> {
+    return apiFetch<EventSnapshot>(`/api/events/${eventId}/meals/redemptions/${redemptionId}`, {
       method: 'DELETE',
     });
   },

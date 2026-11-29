@@ -3,8 +3,11 @@ import type { EventPhase, EventSnapshot, SessionStatus } from '@eventscape/types
 import { eventscapeApi } from '@eventscape/api-client';
 import { useI18n } from '@eventscape/i18n';
 import { Badge, Button, Icon, PageHead, Segmented, SessionStatusBadge, TimeDisplay } from '@eventscape/ui';
+import { MealCheckInView } from './MealCheckInView';
 
 type Severity = 'info' | 'warning' | 'urgent';
+/** Live Control has two sub-pages: the session schedule and the food counter scanner. */
+type LiveView = 'sessions' | 'meals';
 
 const QUICK_TEMPLATES = [
   {
@@ -43,6 +46,7 @@ export function LiveControlView({
   const [undoSeconds, setUndoSeconds] = useState(0);
   const [showEarlier, setShowEarlier] = useState(false);
   const [moreId, setMoreId] = useState<string | null>(null);
+  const [view, setView] = useState<LiveView>('sessions');
 
   useEffect(() => {
     if (undoSeconds <= 0) return;
@@ -110,7 +114,11 @@ export function LiveControlView({
     <div className="es-page">
       <PageHead
         title={t('liveControl')}
-        sub="Every change reaches participants in about a second."
+        sub={
+          view === 'sessions'
+            ? 'Every change reaches participants in about a second.'
+            : 'Scan the meal pass on the participant\'s phone. One meal per person; their pass shows it right away.'
+        }
         right={
           <Segmented<EventPhase>
             label="Event phase"
@@ -121,33 +129,46 @@ export function LiveControlView({
         }
       />
 
-      <div className="es-toolbar">
-        <label className="es-toggle">
-          <input type="checkbox" checked={shiftFollowing} onChange={(e) => setShiftFollowing(e.target.checked)} />
-          {t('shiftFollowing')}
-        </label>
-        {undoSeconds > 0 ? (
-          <Button size="sm" variant="secondary" onClick={handleUndo}><Icon name="undo" /> Undo last change ({undoSeconds}s)</Button>
-        ) : (
-          <Badge tone={snapshot.event.published ? 'live' : 'neutral'}>{snapshot.event.published ? 'Published' : 'Draft'}</Badge>
-        )}
-      </div>
+      <Segmented<LiveView>
+        label="Live Control section"
+        value={view}
+        options={[['sessions', 'Sessions & announcements'], ['meals', 'Meal check-in']]}
+        onChange={setView}
+      />
 
-      {snapshot.sessions.length === 0 ? (
-        <p className="es-muted">This event has no sessions yet. Add them in Agenda, then control delays and room moves here.</p>
-      ) : (
-        <div className="es-list">
-          {earlier.length > 0 ? (
-            <button className="es-fold" onClick={() => setShowEarlier(!showEarlier)} aria-expanded={showEarlier}>
-              <Icon name={showEarlier ? 'up' : 'down'} /> {showEarlier ? 'Hide' : 'Show'} {earlier.length} earlier session{earlier.length === 1 ? '' : 's'}
-            </button>
-          ) : null}
-          {showEarlier ? earlier.map(row) : null}
-          {current.map(row)}
+      {view === 'meals' ? <MealCheckInView snapshot={snapshot} onUpdated={onUpdated} /> : null}
+
+      {view === 'sessions' ? (
+        <>
+        <div className="es-toolbar">
+          <label className="es-toggle">
+            <input type="checkbox" checked={shiftFollowing} onChange={(e) => setShiftFollowing(e.target.checked)} />
+            {t('shiftFollowing')}
+          </label>
+          {undoSeconds > 0 ? (
+            <Button size="sm" variant="secondary" onClick={handleUndo}><Icon name="undo" /> Undo last change ({undoSeconds}s)</Button>
+          ) : (
+            <Badge tone={snapshot.event.published ? 'live' : 'neutral'}>{snapshot.event.published ? 'Published' : 'Draft'}</Badge>
+          )}
         </div>
-      )}
 
-      <AnnouncementComposer snapshot={snapshot} onUpdated={onUpdated} />
+        {snapshot.sessions.length === 0 ? (
+          <p className="es-muted">This event has no sessions yet. Add them in Agenda, then control delays and room moves here.</p>
+        ) : (
+          <div className="es-list">
+            {earlier.length > 0 ? (
+              <button className="es-fold" onClick={() => setShowEarlier(!showEarlier)} aria-expanded={showEarlier}>
+                <Icon name={showEarlier ? 'up' : 'down'} /> {showEarlier ? 'Hide' : 'Show'} {earlier.length} earlier session{earlier.length === 1 ? '' : 's'}
+              </button>
+            ) : null}
+            {showEarlier ? earlier.map(row) : null}
+            {current.map(row)}
+          </div>
+        )}
+
+        <AnnouncementComposer snapshot={snapshot} onUpdated={onUpdated} />
+        </>
+      ) : null}
     </div>
   );
 }

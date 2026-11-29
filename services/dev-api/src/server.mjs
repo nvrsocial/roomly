@@ -557,6 +557,11 @@ function createSeedDb() {
           { id: 'att-2', eventId: 'evt-tech-forward', name: 'Lukas Schneider', email: 'lukas.schneider@t-systems.de', language: 'de', company: 'T-Systems International', diet: 'None', status: 'active', source: 'api', personalToken: 'tok-lukas-2027', starredSessionIds: ['sess-b2'] },
           { id: 'att-3', eventId: 'evt-tech-forward', name: 'Sofia Novak', email: 'sofia.novak@partner-tech.eu', language: 'en', company: 'CloudPartner EU', diet: 'Gluten-free', status: 'invited', source: 'csv', personalToken: 'tok-sofia-2027', starredSessionIds: [] },
         ],
+        meals: [
+          { id: 'meal-breakfast', name: { en: 'Breakfast', sk: 'Raňajky', de: 'Frühstück' }, startTime: '08:15', endTime: '09:30' },
+          { id: 'meal-lunch', name: { en: 'Lunch', sk: 'Obed', de: 'Mittagessen' }, startTime: '12:00', endTime: '13:00' },
+        ],
+        mealRedemptions: [],
         questions: [
           {
             id: 'q-1',
@@ -708,6 +713,27 @@ function createSeedDb() {
 const REMOVED_BLOCK_KINDS = new Set(['now_next', 'agenda', 'travel_international']);
 const withoutRemovedBlocks = (blocks) => (Array.isArray(blocks) ? blocks.filter((b) => !REMOVED_BLOCK_KINDS.has(b?.kind)) : blocks);
 
+// Meals handed out with the participant's meal pass QR. Events saved before this feature get these.
+// Keep in sync with DEFAULT_MEALS in packages/api-client.
+const DEFAULT_MEALS = [
+  { id: 'meal-breakfast', name: { en: 'Breakfast', sk: 'Raňajky', de: 'Frühstück' }, startTime: '08:00', endTime: '10:00' },
+  { id: 'meal-lunch', name: { en: 'Lunch', sk: 'Obed', de: 'Mittagessen' }, startTime: '12:00', endTime: '13:30' },
+];
+
+/** Adds the meal lists to an event that has none. Returns true when it changed something. */
+function ensureMeals(snap) {
+  let changed = false;
+  if (!Array.isArray(snap.meals) || snap.meals.length === 0) {
+    snap.meals = structuredClone(DEFAULT_MEALS);
+    changed = true;
+  }
+  if (!Array.isArray(snap.mealRedemptions)) {
+    snap.mealRedemptions = [];
+    changed = true;
+  }
+  return changed;
+}
+
 function loadDb() {
   try {
     if (fs.existsSync(DB_FILE)) {
@@ -719,6 +745,7 @@ function loadDb() {
           snap.blocks = kept;
           changed = true;
         }
+        if (ensureMeals(snap)) changed = true;
       }
       if (changed) persistDb(saved);
       return saved;
@@ -727,6 +754,7 @@ function loadDb() {
     // ignore corrupt file
   }
   const seed = createSeedDb();
+  for (const snap of seed.events) ensureMeals(snap);
   persistDb(seed);
   return seed;
 }
@@ -1677,6 +1705,8 @@ function createEventSnapshotFromBody(body, actor = 'Event Admin') {
     }),
     materials: [],
     attendees: [],
+    meals: structuredClone(DEFAULT_MEALS),
+    mealRedemptions: [],
     questions: [],
     feedback: [],
     technician: {
@@ -1824,6 +1854,7 @@ const server = http.createServer(async (req, res) => {
       cloned.questions = [];
       cloned.feedback = [];
       cloned.materials = [];
+      cloned.mealRedemptions = [];
       cloned.technician = { ...cloned.technician, eventId: newId };
       cloned.auditLog = [
         {
@@ -2687,6 +2718,85 @@ const server = http.createServer(async (req, res) => {
         emitSse(snap.event.id, 'event_updated');
         return sendJson(res, 200, snap);
       }
+    }
+
+    // Food counter: the organizer scans the participant's meal pass QR ("ROOMLY:<eventId>:<token>").
+    // One meal per attendee per meal slot. Every outcome is a 200 with `result`, so the scanner can show it.
+    const mealRedeemMatch = pathname.match(/^\/api\/events\/([^/]+)\/meals\/redeem$/);
+    if (req.method === 'POST' && mealRedeemMatch) {
+      const snap = db.events.find((e) => e.event.id === mealRedeemMatch[1]);
+      if (!snap) return sendJson(res, 404, { error: 'Event not found' });
+      ensureMeals(snap);
+      const body = await readBody(req);
+      const meal = snap.meals.find((m) => m.id === body.mealId);
+      if (!meal) return sendJson(res, 200, { result: 'unknown_meal', snapshot: snap });
+
+      let attendee;
+      if (body.attendeeId) {
+        attendee = snap.attendees.find((a) => a.id === body.attendeeId);
+      } else {
+        const raw = String(body.code || '').trim();
+        let token = raw;
+        const pass = raw.match(/^ROOMLY:([^:]+):(.+)$/i);
+        if (pass) {
+          if (pass[1] !== snap.event.id) {
+            const other = db.events.find((e) => e.event.id === pass[1]);
+            return sendJson(res, 200, {
+              result: 'wrong_event',
+              meal,
+              otherEventTitle: other ? other.event.title.en : undefined,
+              snapshot: snap,
+            });
+          }
+          token = pass[2];
+        }
+        const key = token.toLowerCase();
+        attendee = key
+          ? snap.attendees.find((a) => a.personalToken.toLowerCase() === key || a.email.toLowerCase() === key)
+          : undefined;
+      }
+      if (!attendee) return sendJson(res, 200, { result: 'not_found', meal, snapshot: snap });
+      if (attendee.status === 'cancelled') return sendJson(res, 200, { result: 'cancelled', attendee, meal, snapshot: snap });
+
+      const previous = snap.mealRedemptions.find((r) => r.attendeeId === attendee.id && r.mealId === meal.id);
+      if (previous) return sendJson(res, 200, { result: 'already', attendee, meal, previous, snapshot: snap });
+
+      const redemption = {
+        id: `meal-r-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        eventId: snap.event.id,
+        attendeeId: attendee.id,
+        mealId: meal.id,
+        redeemedAt: new Date().toISOString(),
+        by: String(body.by || 'Food counter'),
+      };
+      snap.mealRedemptions.push(redemption);
+      if (!Array.isArray(snap.auditLog)) snap.auditLog = [];
+      snap.auditLog.unshift({
+        id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        eventId: snap.event.id,
+        actor: redemption.by,
+        role: 'admin',
+        action: `${meal.name.en} handed out to ${attendee.name}`,
+        timestamp: redemption.redeemedAt,
+        undoable: false,
+      });
+      persistDb(db);
+      emitSse(snap.event.id, 'meal_redeemed', { attendeeId: attendee.id, mealId: meal.id });
+      return sendJson(res, 200, { result: 'ok', attendee, meal, redemption, snapshot: snap });
+    }
+
+    const mealUndoMatch = pathname.match(/^\/api\/events\/([^/]+)\/meals\/redemptions\/([^/]+)$/);
+    if (req.method === 'DELETE' && mealUndoMatch) {
+      const snap = db.events.find((e) => e.event.id === mealUndoMatch[1]);
+      if (!snap) return sendJson(res, 404, { error: 'Event not found' });
+      ensureMeals(snap);
+      const gone = snap.mealRedemptions.find((r) => r.id === mealUndoMatch[2]);
+      if (gone) {
+        snap.mealRedemptions = snap.mealRedemptions.filter((r) => r.id !== gone.id);
+        persistDb(db);
+        emitSse(snap.event.id, 'meal_redeemed', { attendeeId: gone.attendeeId, mealId: gone.mealId, undone: true });
+      }
+      return sendJson(res, 200, snap);
     }
 
     return sendJson(res, 404, { error: 'Not found', path: pathname });

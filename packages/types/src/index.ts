@@ -168,6 +168,37 @@ export interface Attendee {
   starredSessionIds: string[];
 }
 
+/** A meal the organizers hand out once per attendee, e.g. breakfast or lunch. */
+export interface MealSlot {
+  id: string;
+  name: LocalizedText;
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+}
+
+/** One attendee collected one meal. Written when the organizer scans the attendee's meal pass QR. */
+export interface MealRedemption {
+  id: string;
+  eventId: string;
+  attendeeId: string;
+  mealId: string;
+  redeemedAt: string; // ISO time
+  by: string;
+}
+
+/** Answer of the meal scan endpoint: what the food counter should see. */
+export interface MealScanResult {
+  result: 'ok' | 'already' | 'not_found' | 'wrong_event' | 'cancelled' | 'unknown_meal';
+  attendee?: Attendee;
+  meal?: MealSlot;
+  redemption?: MealRedemption;
+  /** When result is 'already': the earlier redemption of the same meal. */
+  previous?: MealRedemption;
+  /** When result is 'wrong_event': the title of the event the pass belongs to. */
+  otherEventTitle?: string;
+  snapshot: EventSnapshot;
+}
+
 export interface MaterialItem {
   id: string;
   eventId: string;
@@ -328,11 +359,14 @@ export interface EventSnapshot {
   feedback: FeedbackSubmission[];
   technician: TechnicianSettings;
   auditLog: AuditEntry[];
+  /** Meals handed out with the meal pass QR. Missing in older data: use DEFAULT_MEALS from api-client. */
+  meals?: MealSlot[];
+  mealRedemptions?: MealRedemption[];
   topAiQueries?: Array<{ query: string; count: number }>;
 }
 
 export interface LiveStreamPayload {
-  type: 'snapshot' | 'session_updated' | 'announcement_added' | 'blocks_updated' | 'question_updated' | 'event_updated';
+  type: 'snapshot' | 'session_updated' | 'announcement_added' | 'blocks_updated' | 'question_updated' | 'event_updated' | 'meal_redeemed';
   eventId: string;
   timestamp: string;
   data?: unknown;

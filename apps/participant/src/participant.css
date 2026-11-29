@@ -67,3 +67,34 @@
 .pp-header-btn:focus-within { outline: 2px solid var(--dt-magenta); outline-offset: 2px; }
 /* The native select covers the whole pill (invisible), so tapping it opens the phone's own picker */
 .pp-lang select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+
+/* ---------- Meals tab: meal pass QR + collected meals ---------- */
+.pp-input {
+  width: 100%; box-sizing: border-box; padding: 11px 12px; border-radius: 10px;
+  border: 1px solid var(--dt-border-strong); background: var(--dt-bg-input); color: var(--dt-text);
+  font: inherit; font-size: 16px; /* 16px stops iOS from zooming into the field */
+}
+.pp-input:focus { outline: none; border-color: var(--dt-magenta); box-shadow: 0 0 0 3px var(--dt-magenta-soft); }
+.pp-link { border: 0; background: none; padding: 0; font: inherit; font-size: 0.84rem; font-weight: 600; color: var(--dt-magenta-light); cursor: pointer; }
+.pp-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.pp-meal-qr { position: relative; display: inline-block; margin: 16px auto 12px; line-height: 0; }
+.pp-meal-qr.is-used > div:first-child { opacity: 0.28; filter: grayscale(1); }
+/* Over the QR once the meal being served now is collected: staff see it at a glance */
+.pp-meal-stamp {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-6deg);
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  padding: 8px 14px; border-radius: 10px; line-height: 1.2;
+  background: var(--dt-live); color: var(--dt-bg-elevated); font-weight: 800; font-size: 0.9rem;
+  box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.4);
+  animation: pp-stamp 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.pp-meal-stamp span { font-size: 1.05rem; }
+@keyframes pp-stamp { from { opacity: 0; transform: translate(-50%, -50%) rotate(-6deg) scale(1.3); } }
+@media (prefers-reduced-motion: reduce) { .pp-meal-stamp { animation: none; } }
+
+.pp-meal-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 10px; border: 1px solid var(--dt-border); background: var(--dt-bg-input);
+}
+.pp-meal-row.is-collected { background: var(--dt-live-soft); border-color: transparent; }
