@@ -1,6 +1,0 @@
-email,first_name,last_name,phone,company
-alice@example.com,Alice,Smith,+421900000001,ACME
-bob@example.com,Bob,Jones,,
-"carol@example.com","Carol ""CJ""",Brown,,"Big, Corp"
-not-an-email,Bad,Row,,
-alice@example.com,Alice,Duplicate,,

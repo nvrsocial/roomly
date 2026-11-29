@@ -6,7 +6,12 @@
 # Dependencies & build outputs
 node_modules/
 dist/
+target/
 *.log
+
+# IDE settings (personal, per machine)
+.idea/
+*.iml
 
 # Local JSON dev database (contains test events & settings)
 services/.data/

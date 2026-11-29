@@ -1,5 +1,0 @@
-[
-  {"email": "dave@example.com", "firstName": "Dave", "lastName": "Miller", "company": "Initech"},
-  {"email": "erin@example.com", "first_name": "Erin", "last_name": "Lee"},
-  {"email": "", "firstName": "No", "lastName": "Email"}
-]

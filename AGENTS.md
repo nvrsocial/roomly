@@ -78,6 +78,12 @@ The look and UX were copied from the user's other project (`D:\remove_after_hack
 - **Playwright CLI** is installed locally (not global): `.claude/playwright/node_modules/.bin/playwright-cli open|goto|snapshot|click <ref>|fill <ref> "text" --submit|screenshot --filename=.playwright-cli/x.png|resize 1440 900|console error|close`. It uses the installed Chrome. Screenshots and logs go to `.playwright-cli/` (git-ignored).
 - Python on this machine prints with cp1251: printing Slovak/German text can crash a script after the work is done. Write to files or avoid printing.
 
+## 6b. Git
+
+- Repo: `github.com/nvrsocial/Roomly`. Working branch `max-branch`.
+- **2026-11-29: `main` was replaced with this project** at the team's request. Before that `main` held a different project (a Spring Boot backend in the repo root, `com.roomly.app`, by nvrsocial and Artyom Ohorodnyk, last commit `9091d5c`) with no common history. It was not force-pushed: a merge commit with parents `9091d5c` (old main) + `max-branch` and the tree of `max-branch` was pushed as a fast-forward, so the old code is still in `main`'s history (`git show 9091d5c`, `git checkout 9091d5c -- src`).
+- `target/` (old Maven build) and `.idea/` (IntelliJ settings) were committed by mistake in "improved ui"; they are untracked now and in `.gitignore`. They held only env-var references with dev defaults, no real secrets.
+
 ## 7. Next steps
 
 1. Ask the user whether to commit the branch `restyle-light-ux`.
